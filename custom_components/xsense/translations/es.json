@@ -1,5 +1,23 @@
 {
   "services": {
+    "set_night_schedule": {
+      "name": "Modo nocturno",
+      "description": "Modo nocturno: Estado de activaci\u00f3n; Hora de inicio (HH:MM o HHMM); Hora de fin (HH:MM o HHMM); D\u00edas (1 = domingo, 7 = s\u00e1bado).",
+      "fields": {
+        "enabled": {
+          "name": "Estado de activaci\u00f3n"
+        },
+        "start_time": {
+          "name": "Hora de inicio (HH:MM o HHMM)"
+        },
+        "end_time": {
+          "name": "Hora de fin (HH:MM o HHMM)"
+        },
+        "days": {
+          "name": "D\u00edas (1 = domingo, 7 = s\u00e1bado)"
+        }
+      }
+    },
     "force_arm": {
       "name": "Confirmar armado forzado",
       "description": "Confirmar una solicitud de armado En casa o Fuera bloqueada por sensores abiertos. Se omitirán esos sensores.",
@@ -365,7 +383,8 @@
         },
         "menu_options": {
           "recordings": "Grabaciones",
-          "local_mqtt": "MQTT local (SBS50)"
+          "local_mqtt": "MQTT local (SBS50)",
+          "local_mqtt_device": "Conexión del dispositivo"
         }
       },
       "confirm_recording_media_storage_path": {
@@ -376,7 +395,6 @@
         "description": "MQTT local: SBS50 → Home Assistant MQTT.",
         "data": {
           "station": "Estación base",
-          "enabled": "Activar MQTT local",
           "host": "Dirección IPv4 del bróker",
           "port": "Puerto del bróker",
           "username": "Usuario",
@@ -386,6 +404,15 @@
       "local_mqtt_done": {
         "title": "MQTT local",
         "description": "Configuración enviada; comprueba la conexión en la aplicación X-Sense."
+      },
+      "local_mqtt_device": {
+        "title": "Selecciona un detector",
+        "data": {"device": "Dispositivo"}
+      },
+      "local_mqtt_transport": {
+        "title": "Conexión del dispositivo",
+        "description": "Los controles en la nube dejarán de estar disponibles para este detector. Los demás dispositivos no cambiarán.",
+        "data": {"local_only": "Usar solo MQTT local"}
       }
     },
     "error": {
@@ -407,6 +434,9 @@
       },
       "activate": {
         "name": "Activado"
+      },
+      "low_co_warning": {
+        "name": "Aviso de baja concentraci\u00f3n de mon\u00f3xido de carbono"
       },
       "alarm_status": {
         "name": "Estado de alarma"
@@ -491,6 +521,12 @@
       }
     },
     "button": {
+      "gas_drill": {
+        "name": "Simulacro de alarma de gas"
+      },
+      "co_drill": {
+        "name": "Simulacro de alarma de mon\u00f3xido de carbono"
+      },
       "fire_drill": {
         "name": "Simulacro de alarma"
       },
@@ -917,6 +953,9 @@
       }
     },
     "switch": {
+      "xcg_night_mode": {
+        "name": "Modo nocturno"
+      },
       "led_light": {
         "name": "Indicador LED"
       },

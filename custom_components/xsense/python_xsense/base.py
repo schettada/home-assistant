@@ -5,6 +5,7 @@ import hmac
 import json
 import logging
 import math
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from typing import ClassVar
@@ -27,6 +28,45 @@ LOGGER = logging.getLogger(__name__)
 # only a genuinely wrong host clock (post-reboot, NTP not yet synced) needs the
 # correction. This keeps a normal 403 (e.g. bad credentials) on the same path.
 _CLOCK_SKEW_THRESHOLD_SECONDS = 60
+
+# APK p149l3.a and S1.f: house-level pages, not per-station shadows.
+_SECOND_GEN_HOUSE_MODELS = frozenset({
+    "XC04-WX", "XS0E-iR", "XS0B-iR", "SWS0B", "STH0C", "XR0A-iR",
+    "XC0M-iR", "XC0C-iR", "XC0C-iA", "XS0R-iA", "XS0AA-iA", "XS0AB-iA",
+    "SC07-WX", "XP0H-iR", "SC06-WX", "XP0A-iR", "CB0T-4B", "W/R-SCA(VL)-0G",
+    "XP0V-iA", "XP0W-iA", "XP0S-iA", "XP0T-iA", "SC07-iA", "XCG0A-iA", "XP0J-iA",
+})
+
+
+def house_shadow_pages(house: House) -> tuple[str, ...]:
+    """Select the union of house pages required by the discovered Wi-Fi devices."""
+    legacy = modern = False
+    has_smoke_list = False
+    for station in house.stations.values():
+        model = station.type
+        # The APK also requires a nonempty smoke list before reading mainpage.
+        has_smoke_list |= model in {"XS01-WX", "XS03-WX", "XS0E-iR", "XS0B-iR"}
+        if model in _SECOND_GEN_HOUSE_MODELS:
+            modern = True
+        elif model == "XS03-WX":
+            legacy = True
+        elif model == "XS0AE-iA":
+            legacy = modern = True
+        elif model == "XS01-WX":
+            edition = station.data.get("smokeEdition")
+            if edition is None or not str(edition).strip():
+                legacy = modern = True
+            else:
+                try:
+                    second_gen = int(edition) >= 9
+                except (TypeError, ValueError):
+                    second_gen = False
+                modern |= second_gen
+                legacy |= not second_gen
+    return (
+        *(("mainpage",) if legacy and has_smoke_list else ()),
+        *(("2nd_mainpage",) if modern else ()),
+    )
 
 
 def _mac_json(value) -> str:
@@ -332,9 +372,14 @@ class XSenseBase:
         if server_date.tzinfo is None:
             server_date = server_date.replace(tzinfo=UTC)
         offset = (datetime.now(UTC) - server_date).total_seconds()
+        previous_offset = get_global_time_offset()
         if abs(offset) < _CLOCK_SKEW_THRESHOLD_SECONDS:
-            return False
-        if abs(offset - get_global_time_offset()) < 1:
+            if previous_offset == 0:
+                return False
+            set_global_time_offset(0)
+            LOGGER.debug("Cleared stale AWS signing clock skew after host clock resync")
+            return True
+        if abs(offset - previous_offset) < 1:
             return False
         set_global_time_offset(offset)
         LOGGER.warning(
@@ -503,6 +548,13 @@ class XSenseBase:
         else:
             station_data = data.copy()
             children = station_data.pop('devs', {}) or {}
+            if getattr(station, "cloud_excluded_children", None):
+                if any(station.cloud_excludes_child(identifier)
+                       for identifier in _child_state_identifiers(None, station_data)):
+                    return
+                for key in tuple(station_data):
+                    if station.cloud_excludes_child(key):
+                        station_data.pop(key)
 
         children = _merge_top_level_child_state(station, station_data, children)
 
@@ -578,13 +630,10 @@ class XSenseBase:
         entity_def = entities.get(entity.type)
         if not entity_def:
             return None
-        action_def = next(
-            (a for a in entity_def.get('actions', []) if a.get('action') == action),
-            None,
-        )
-        if action_def is None or not _action_route_resolves(entity, action_def):
-            return None
-        return action_def
+        for action_def in entity_def.get('actions', ()):
+            if action_def.get('action') == action:
+                return action_def if _action_route_resolves(entity, action_def) else None
+        return None
 
     def has_action(self, entity: Entity, action: str):
         return self.action_definition(entity, action) is not None
@@ -595,6 +644,8 @@ def _action_route_resolves(entity: Entity, action_def: dict) -> bool:
     if not getattr(entity, 'sn', None):
         return False
     try:
+        if (allowed := action_def.get("allowed")) is not None and not allowed(entity):
+            return False
         topic = _resolve_action_value(action_def.get('topic'), entity)
         shadow = _resolve_action_value(action_def.get('shadow'), entity)
         target = _resolve_action_value(action_def.get('target'), entity)
@@ -621,8 +672,8 @@ def _resolve_action_value(value, entity: Entity):
 
 def _state_child_device(station: Station, child_key, child_state):
     """Return the child device targeted by an app shadow payload."""
+    getter = getattr(station, "get_device_by_identifier", None)
     for value in _child_state_identifiers(child_key, child_state):
-        getter = getattr(station, "get_device_by_identifier", None)
         if getter is not None and (dev := getter(value)):
             return dev
         if dev := station.get_device_by_sn(value):
@@ -632,31 +683,35 @@ def _state_child_device(station: Station, child_key, child_state):
 
 def _merge_top_level_child_state(station: Station, station_data: dict, children):
     """Move APK child-id keyed shadow records into the child update collection."""
-    if isinstance(children, dict):
-        child_updates = children.copy()
-    elif isinstance(children, list):
-        child_updates = list(children)
-    else:
-        child_updates = children
-    for key in list(station_data):
-        value = station_data[key]
+    child_updates = children
+    merged_keys = None
+    for key, value in station_data.items():
         if not isinstance(value, dict):
             continue
         getter = getattr(station, "get_device_by_identifier", None)
         device = getter(key) if getter is not None else None
-        if device is None and station.get_device_by_sn(key):
+        if device is None:
             device = station.get_device_by_sn(key)
         if device is None:
             continue
+        if merged_keys is None:
+            merged_keys = []
+        merged_keys.append(key)
         if isinstance(child_updates, list):
+            if child_updates is children:
+                child_updates = list(children)
             child_state = value.copy()
             child_state.setdefault("_deviceSN", key)
             child_updates.append(child_state)
-            station_data.pop(key)
             continue
         if not isinstance(child_updates, dict):
             child_updates = {}
-        child_updates[key] = station_data.pop(key)
+        elif child_updates is children:
+            child_updates = children.copy()
+        child_updates[key] = value
+    if merged_keys is not None:
+        for key in merged_keys:
+            del station_data[key]
     return child_updates
 
 
@@ -670,32 +725,30 @@ def _child_state_items(children):
                 yield None, child_state
 
 
-def _child_state_identifiers(child_key, child_state) -> tuple[str, ...]:
-    """Return device serial identifiers used by X-Sense child shadows."""
-    values = [child_key]
-    if isinstance(child_state, dict):
-        values.extend(
-            child_state.get(key)
-            for key in (
-                "deviceSN",
-                "deviceSn",
-                "_deviceSN",
-                "_deviceSn",
-                "devSerialNumber",
-                "serialNumber",
-                "sn",
-            )
-        )
-    seen = set()
-    result = []
-    for value in values:
+def _child_state_identifiers(child_key, child_state) -> Iterator[str]:
+    """Try the shadow key before reading fallback IDs from the payload."""
+    first = str(child_key) if child_key is not None else ""
+    if first:
+        yield first
+    if not isinstance(child_state, dict):
+        return
+    seen = {first}
+    for key in (
+        "deviceSN",
+        "deviceSn",
+        "_deviceSN",
+        "_deviceSn",
+        "devSerialNumber",
+        "serialNumber",
+        "sn",
+    ):
+        value = child_state.get(key)
         if value is None:
             continue
         text = str(value)
-        if text and text not in seen:
+        if text not in seen and text:
             seen.add(text)
-            result.append(text)
-    return tuple(result)
+            yield text
 
 
 def _apply_sbs50_mode_result(station: Station, station_data: dict) -> None:

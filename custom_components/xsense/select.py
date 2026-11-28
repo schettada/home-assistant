@@ -15,7 +15,6 @@ from .const import DOMAIN
 from .coordinator import XSenseDataUpdateCoordinator
 from .entity import (
     XSenseEntity,
-    coordinator_devices,
     coordinator_stations,
     device_station_id,
     setup_dynamic_entities,
@@ -53,11 +52,13 @@ def has_supported_data(*keys: str, support_key: str) -> Callable[[Entity], bool]
     )
 
 
-def has_shadow_select(key: str) -> Callable[[Entity], bool]:
+def has_shadow_select(key: str, *, entity_type: EntityType | None = None) -> Callable[[Entity], bool]:
     """Return if a non-camera X-Sense shadow exposes a writable select field."""
+    default_on_sbs50 = key in {"alarmTone", "ledBrt"}
     return lambda entity: (
-        not is_camera_entity(entity)
-        and (key in entity.data or _sbs50_default_select(entity, key))
+        (entity_type is None or getattr(entity, "entity_type", None) == entity_type)
+        and (key in entity.data or (default_on_sbs50 and entity.type == "SBS50"))
+        and not is_camera_entity(entity)
         and _has_shadow_write_route(entity)
     )
 
@@ -70,11 +71,6 @@ def has_radon_server_setting(entity: Entity) -> bool:
         and bool(getattr(station, "entity_id", None))
         and bool(getattr(station, "sn", None))
     )
-
-
-def _sbs50_default_select(entity: Entity, key: str) -> bool:
-    """Return whether the APK exposes this SBS50 select before first shadow data."""
-    return entity.type == "SBS50" and key in {"alarmTone", "ledBrt"}
 
 
 def _has_shadow_write_route(entity: Entity) -> bool:
@@ -118,6 +114,9 @@ def option_strings(value) -> list[str]:
 
 def shadow_select_options(entity: Entity, description) -> list[str]:
     """Return conservative APK option values for non-camera settings."""
+    if description.key == "xs0ae_voice_language":
+        count = entity.data.get("languageCount")
+        return list(description.fixed_options[:int(count)]) if str(count) in {"2", "3", "4", "5"} else []
     if description.data_key == "alarmTone" and entity.type in {"SDA51", "SMA51", "SMA0A"}:
         return [str(tone) for tone in range(1, 8)]
     if description.fixed_options is not None:
@@ -158,6 +157,23 @@ class XSenseSelectEntityDescription(SelectEntityDescription):
 
 
 SELECTS: tuple[XSenseSelectEntityDescription, ...] = (
+    XSenseSelectEntityDescription(
+        key="xs0ae_voice_language",
+        data_key="languageIndex",
+        translation_key="camera_language",
+        icon="mdi:translate",
+        fixed_options=("English", "Fran\u00e7ais", "Deutsch", "Italiano", "Espa\u00f1ol"),
+        exists_fn=lambda entity: entity.type == "XS0AE-iA"
+        and str(entity.data.get("languageCount")) in {"2", "3", "4", "5"},
+    ),
+    XSenseSelectEntityDescription(
+        key="sbs0a_voice_language",
+        data_key="languageIndex",
+        translation_key="camera_language",
+        icon="mdi:translate",
+        fixed_options=("English", "English (UK)", "Deutsch", "Fran\u00e7ais"),
+        exists_fn=lambda entity: entity.type == "SBS0A" and "languageIndex" in entity.data,
+    ),
     XSenseSelectEntityDescription(
         key="radon_alarm_monitor_days",
         data_key="radonAlarmMonitorDay",
@@ -224,10 +240,7 @@ SELECTS: tuple[XSenseSelectEntityDescription, ...] = (
             "720",
         ),
         icon="mdi:mailbox-clock-outline",
-        exists_fn=lambda entity: (
-            getattr(entity, "entity_type", None) == EntityType.MAILBOX
-            and has_shadow_select("reportInterval")(entity)
-        ),
+        exists_fn=has_shadow_select("reportInterval", entity_type=EntityType.MAILBOX),
     ),
     XSenseSelectEntityDescription(
         key="temperature_unit",
@@ -267,10 +280,7 @@ SELECTS: tuple[XSenseSelectEntityDescription, ...] = (
         translation_key="light_motion_on_time",
         fixed_options=("30", "60", "180", "300", "600", "900"),
         icon="mdi:timer-outline",
-        exists_fn=lambda entity: (
-            getattr(entity, "entity_type", None) == EntityType.LIGHT
-            and has_shadow_select("pirTime")(entity)
-        ),
+        exists_fn=has_shadow_select("pirTime", entity_type=EntityType.LIGHT),
         light_on_event="1",
     ),
     XSenseSelectEntityDescription(
@@ -279,10 +289,7 @@ SELECTS: tuple[XSenseSelectEntityDescription, ...] = (
         translation_key="light_scene",
         fixed_options=("1", "2", "3"),
         icon="mdi:lightbulb-group",
-        exists_fn=lambda entity: (
-            getattr(entity, "entity_type", None) == EntityType.LIGHT
-            and has_shadow_select("lightScene")(entity)
-        ),
+        exists_fn=has_shadow_select("lightScene", entity_type=EntityType.LIGHT),
     ),
     XSenseSelectEntityDescription(
         key="light_app_on_time",
@@ -290,10 +297,7 @@ SELECTS: tuple[XSenseSelectEntityDescription, ...] = (
         translation_key="light_app_on_time",
         fixed_options=("30", "60", "180", "300", "600", "900"),
         icon="mdi:timer-outline",
-        exists_fn=lambda entity: (
-            getattr(entity, "entity_type", None) == EntityType.LIGHT
-            and has_shadow_select("appTime")(entity)
-        ),
+        exists_fn=has_shadow_select("appTime", entity_type=EntityType.LIGHT),
         light_on_event="2",
     ),
     XSenseSelectEntityDescription(
@@ -427,26 +431,27 @@ async def async_setup_entry(
 ) -> None:
     """Set up X-Sense select entities."""
     coordinator: XSenseDataUpdateCoordinator = hass.data[DOMAIN][entry.entry_id]
+    non_camera_descriptions = tuple(description for description in SELECTS if description.addx_key is None)
 
-    def _entities() -> list[Device]:
+    def _entities(should_add, discovery_devices) -> list[Device]:
         devices: list[Device] = []
         seen_entity_ids: set[str] = set()
         for station in coordinator_stations(coordinator).values():
             seen_entity_ids.add(station.entity_id)
             devices.extend(
                 XSenseSelectEntity(coordinator, station, description)
-                for description in SELECTS
-                if description.exists_fn(station)
+                for description in (SELECTS if is_camera_entity(station) else non_camera_descriptions)
+                if should_add(station, description.key, description.exists_fn)
             )
-        for dev in coordinator_devices(coordinator).values():
+        for dev in discovery_devices.values():
             if dev.entity_id in seen_entity_ids:
                 continue
             devices.extend(
                 XSenseSelectEntity(
                     coordinator, dev, description, station_id=device_station_id(dev)
                 )
-                for description in SELECTS
-                if description.exists_fn(dev)
+                for description in (SELECTS if is_camera_entity(dev) else non_camera_descriptions)
+                if should_add(dev, description.key, description.exists_fn)
             )
         return devices
 
@@ -456,6 +461,7 @@ async def async_setup_entry(
 class XSenseSelectEntity(XSenseEntity, SelectEntity):
     """Select settings for X-Sense cameras."""
 
+    _mqtt_child_state_only = True
     entity_description: XSenseSelectEntityDescription
 
     def __init__(
@@ -503,6 +509,9 @@ class XSenseSelectEntity(XSenseEntity, SelectEntity):
         if entity is None:
             return None
         value = entity.data.get(self.entity_description.data_key)
+        if self.entity_description.key in {"sbs0a_voice_language", "xs0ae_voice_language"}:
+            options = self.options
+            return options[value - 1] if isinstance(value, int) and 1 <= value <= len(options) else None
         if self.entity_description.key == "camera_motion_sensitivity":
             try:
                 sensitivity = int(value)
@@ -527,6 +536,24 @@ class XSenseSelectEntity(XSenseEntity, SelectEntity):
             raise xsense_error("entity_unavailable")
         if option not in self.options:
             raise xsense_error("unsupported_option", option=option)
+
+        if self.entity_description.key == "xs0ae_voice_language":
+            await self.coordinator.xsense.set_xs0ae_language(entity, self.options.index(option) + 1)
+            self.coordinator.async_update_listeners()
+            return
+
+        if entity.type == "SBS0A" and self.entity_description.data_key in {
+            "alarmTone", "ledBrt", "languageIndex"
+        }:
+            value = (
+                self.options.index(option) + 1
+                if self.entity_description.data_key == "languageIndex"
+                else int(option)
+            )
+            await self.coordinator.async_set_sbs0a_setting(
+                entity, self.entity_description.data_key, value
+            )
+            return
 
         if self.entity_description.key == "camera_motion_sensitivity":
             api_value = CAMERA_MOTION_SENSITIVITY_VALUES[option]

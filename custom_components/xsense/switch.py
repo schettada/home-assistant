@@ -19,7 +19,6 @@ from .const import DOMAIN, LOGGER
 from .coordinator import XSenseDataUpdateCoordinator
 from .entity import (
     XSenseEntity,
-    coordinator_devices,
     coordinator_stations,
     device_station_id,
     setup_dynamic_entities,
@@ -140,14 +139,18 @@ def has_data(key: str) -> Callable[[Entity], bool]:
     return lambda entity: key in entity.data
 
 
-def has_shadow_data(key: str) -> Callable[[Entity], bool]:
+def has_shadow_data(key: str, *, exclude_model: str | None = None) -> Callable[[Entity], bool]:
     """Return if a non-camera setting can be written through an app shadow."""
-    return lambda entity: key in entity.data and _has_shadow_write_route(entity)
+    return lambda entity: (
+        (exclude_model is None or entity.type != exclude_model)
+        and key in entity.data
+        and _has_shadow_write_route(entity)
+    )
 
 
 def has_led_light(entity: Entity) -> bool:
     """Return if an X-Sense entity should expose the LED light switch."""
-    return _has_shadow_write_route(entity) and "ledLight" in entity.data
+    return "ledLight" in entity.data and _has_shadow_write_route(entity)
 
 
 def _has_shadow_write_route(entity: Entity) -> bool:
@@ -316,6 +319,32 @@ SWITCHES: tuple[XSenseSwitchEntityDescription, ...] = (
         value_fn=optional_data_bool("ledLight"),
     ),
     XSenseSwitchEntityDescription(
+        key="sbs0a_status_light",
+        data_key="idleLedOff",
+        translation_key="led_light",
+        icon="mdi:led-on",
+        exists_fn=lambda entity: entity.type == "SBS0A" and "idleLedOff" in entity.data,
+        value_fn=lambda entity: str(entity.data.get("idleLedOff")) == "0",
+    ),
+    XSenseSwitchEntityDescription(
+        key="xcg_night_mode",
+        data_key="xcgNightMode",
+        translation_key="xcg_night_mode",
+        icon="mdi:weather-night",
+        exists_fn=lambda entity: entity.type in {"XCG0A-iA", "XS0AE-iA"}
+        and isinstance(entity.data.get("xcgNightMode"), dict),
+        value_fn=lambda entity: str(entity.data["xcgNightMode"].get("isEnable")) == "1",
+    ),
+    XSenseSwitchEntityDescription(
+        key="paired_night_mode",
+        data_key="pairedNightMode",
+        translation_key="xcg_night_mode",
+        icon="mdi:weather-night",
+        exists_fn=lambda entity: entity.type == "XS0AD-MN"
+        and isinstance(entity.data.get("pairedNightMode"), dict),
+        value_fn=lambda entity: str(entity.data["pairedNightMode"].get("isEnable")) == "1",
+    ),
+    XSenseSwitchEntityDescription(
         key="light_power",
         data_key="on",
         translation_key="light_power",
@@ -335,8 +364,8 @@ SWITCHES: tuple[XSenseSwitchEntityDescription, ...] = (
         translation_key="alarm_enabled",
         icon="mdi:bell-check",
         exists_fn=lambda entity: (
-            _has_shadow_write_route(entity)
-            and ("alarmEnable" in entity.data or "alarmEnabled" in entity.data)
+            ("alarmEnable" in entity.data or "alarmEnabled" in entity.data)
+            and _has_shadow_write_route(entity)
         ),
         value_fn=lambda entity: boolean_state(
             entity.data.get("alarmEnable", entity.data.get("alarmEnabled"))
@@ -349,8 +378,8 @@ SWITCHES: tuple[XSenseSwitchEntityDescription, ...] = (
         translation_key="continued_alarm",
         icon="mdi:bell-plus",
         exists_fn=lambda entity: (
-            _has_shadow_write_route(entity)
-            and ("continueAlarm" in entity.data or "continuedAlarm" in entity.data)
+            ("continueAlarm" in entity.data or "continuedAlarm" in entity.data)
+            and _has_shadow_write_route(entity)
         ),
         value_fn=lambda entity: boolean_state(
             entity.data.get("continueAlarm", entity.data.get("continuedAlarm"))
@@ -362,9 +391,9 @@ SWITCHES: tuple[XSenseSwitchEntityDescription, ...] = (
         translation_key="mail_notice",
         icon="mdi:mailbox-up",
         exists_fn=lambda entity: (
-            _has_shadow_write_route(entity)
-            and getattr(entity, "entity_type", None) == EntityType.MAILBOX
+            getattr(entity, "entity_type", None) == EntityType.MAILBOX
             and "mailNotice" in entity.data
+            and _has_shadow_write_route(entity)
         ),
         value_fn=data_bool("mailNotice"),
     ),
@@ -432,7 +461,7 @@ SWITCHES: tuple[XSenseSwitchEntityDescription, ...] = (
         data_key="warnIsOpen",
         translation_key="warning_enabled",
         icon="mdi:alert",
-        exists_fn=has_shadow_data("warnIsOpen"),
+        exists_fn=has_shadow_data("warnIsOpen", exclude_model="XCG0A-iA"),
         value_fn=data_bool("warnIsOpen"),
     ),
     XSenseSwitchEntityDescription(
@@ -673,6 +702,19 @@ async def async_setup_entry(
     platform = entity_platform.current_platform.get()
     if platform is not None:
         platform.async_register_entity_service(
+            "set_night_schedule",
+            {
+                vol.Required("enabled"): cv.boolean,
+                vol.Required("start_time"): cv.time,
+                vol.Required("end_time"): cv.time,
+                vol.Required("days"): vol.All(
+                    cv.ensure_list, [vol.In(["1", "2", "3", "4", "5", "6", "7"])],
+                    vol.Length(min=1),
+                ),
+            },
+            "async_set_xcg_night_schedule",
+        )
+        platform.async_register_entity_service(
             "query_light_schedules",
             {},
             "async_query_light_schedules",
@@ -763,25 +805,27 @@ async def async_setup_entry(
             "async_set_light_group_power",
         )
 
-    def _entities() -> list[Device]:
+    non_camera_descriptions = tuple(description for description in SWITCHES if description.addx_key is None)
+
+    def _entities(should_add, discovery_devices) -> list[Device]:
         devices: list[Device] = []
         seen_entity_ids: set[str] = set()
         for station in coordinator_stations(coordinator).values():
             seen_entity_ids.add(station.entity_id)
             devices.extend(
                 XSenseSwitchEntity(coordinator, station, description)
-                for description in SWITCHES
-                if description.exists_fn(station)
+                for description in (SWITCHES if is_camera_entity(station) else non_camera_descriptions)
+                if should_add(station, description.key, description.exists_fn)
             )
-        for dev in coordinator_devices(coordinator).values():
+        for dev in discovery_devices.values():
             if dev.entity_id in seen_entity_ids:
                 continue
             devices.extend(
                 XSenseSwitchEntity(
                     coordinator, dev, description, station_id=device_station_id(dev)
                 )
-                for description in SWITCHES
-                if description.exists_fn(dev)
+                for description in (SWITCHES if is_camera_entity(dev) else non_camera_descriptions)
+                if should_add(dev, description.key, description.exists_fn)
             )
         return devices
 
@@ -791,6 +835,7 @@ async def async_setup_entry(
 class XSenseSwitchEntity(XSenseEntity, SwitchEntity):
     """Switches for X-Sense settings."""
 
+    _mqtt_child_state_only = True
     entity_description: XSenseSwitchEntityDescription
 
     def __init__(
@@ -1159,12 +1204,55 @@ class XSenseSwitchEntity(XSenseEntity, SwitchEntity):
         """Return the supplied or Home Assistant configured timezone."""
         return time_zone or self.coordinator.hass.config.time_zone
 
+    async def async_set_xcg_night_schedule(self, enabled, start_time, end_time, days) -> None:
+        """Apply all night schedule fields in one request."""
+        entity = self._current_entity()
+        if entity is not None and self.entity_description.key == "paired_night_mode":
+            if not self.entity_description.exists_fn(entity):
+                raise xsense_error("entity_unavailable")
+            await self.coordinator.async_set_paired_night_schedule(
+                entity, enabled, self.hass.config.time_zone,
+                {"startTime": start_time.strftime("%H%M"), "endTime": end_time.strftime("%H%M"),
+                 "weekDays": days},
+            )
+            return
+        if entity is None or self.entity_description.key != "xcg_night_mode":
+            raise xsense_error("entity_unavailable")
+        await self.coordinator.xsense.set_xcg_night_schedule(
+            entity, enabled, self.hass.config.time_zone,
+            schedule={
+                "startTime": start_time.strftime("%H%M"),
+                "endTime": end_time.strftime("%H%M"),
+                "weekDays": days,
+            },
+        )
+        self.coordinator.async_update_listeners()
+
     async def _async_set_state(self, enabled: bool) -> None:
         """Write the switch state through the X-Sense device settings shadow."""
         xsense = self.coordinator.xsense
         entity = self._current_entity()
         if entity is None or not self.entity_description.exists_fn(entity):
             raise xsense_error("entity_unavailable")
+
+        if self.entity_description.key == "sbs0a_status_light":
+            await self.coordinator.async_set_sbs0a_setting(
+                entity, "idleLedOff", int(not enabled)
+            )
+            return
+
+        if self.entity_description.key == "xcg_night_mode":
+            await xsense.set_xcg_night_mode_enabled(
+                entity, enabled, self.hass.config.time_zone
+            )
+            self.coordinator.async_update_listeners()
+            return
+
+        if self.entity_description.key == "paired_night_mode":
+            await self.coordinator.async_set_paired_night_schedule(
+                entity, enabled, self.hass.config.time_zone, entity.data["pairedNightMode"]
+            )
+            return
 
         if self.entity_description.data_key == "motionWalkTest":
             await self._async_motion_test(entity, enabled)

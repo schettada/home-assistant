@@ -63,7 +63,8 @@
         },
         "menu_options": {
           "recordings": "Inspelningar",
-          "local_mqtt": "Lokal MQTT (SBS50)"
+          "local_mqtt": "Lokal MQTT (SBS50)",
+          "local_mqtt_device": "Enhetsanslutning"
         }
       },
       "confirm_recording_media_storage_path": {
@@ -74,7 +75,6 @@
         "description": "Lokal MQTT: SBS50 → Home Assistant MQTT.",
         "data": {
           "station": "Basstation",
-          "enabled": "Aktivera lokal MQTT",
           "host": "Mäklarens IPv4-adress",
           "port": "Mäklarport",
           "username": "Användarnamn",
@@ -84,6 +84,15 @@
       "local_mqtt_done": {
         "title": "Lokal MQTT",
         "description": "Inställningar skickade; kontrollera anslutningen i X-Sense-appen."
+      },
+      "local_mqtt_device": {
+        "title": "Välj en detektor",
+        "data": {"device": "Enhet"}
+      },
+      "local_mqtt_transport": {
+        "title": "Enhetsanslutning",
+        "description": "Molnstyrning blir inte tillgänglig för den här detektorn. Andra enheter påverkas inte.",
+        "data": {"local_only": "Använd endast lokal MQTT"}
       }
     },
     "error": {
@@ -105,6 +114,9 @@
       },
       "activate": {
         "name": "Aktiverad"
+      },
+      "low_co_warning": {
+        "name": "Varning f\u00f6r l\u00e5g kolmonoxidhalt"
       },
       "alarm_status": {
         "name": "Larmstatus"
@@ -189,6 +201,12 @@
       }
     },
     "button": {
+      "gas_drill": {
+        "name": "Gaslarms\u00f6vning"
+      },
+      "co_drill": {
+        "name": "Kolmonoxidlarms\u00f6vning"
+      },
       "fire_drill": {
         "name": "Larmövning"
       },
@@ -615,6 +633,9 @@
       }
     },
     "switch": {
+      "xcg_night_mode": {
+        "name": "Nattl\u00e4ge"
+      },
       "led_light": {
         "name": "LED-indikator"
       },
@@ -879,6 +900,24 @@
     }
   },
   "services": {
+    "set_night_schedule": {
+      "name": "Nattl\u00e4ge",
+      "description": "Nattl\u00e4ge: Aktiveringsstatus; Starttid (HH:MM eller HHMM); Sluttid (HH:MM eller HHMM); Veckodagar (1 = s\u00f6ndag, 7 = l\u00f6rdag).",
+      "fields": {
+        "enabled": {
+          "name": "Aktiveringsstatus"
+        },
+        "start_time": {
+          "name": "Starttid (HH:MM eller HHMM)"
+        },
+        "end_time": {
+          "name": "Sluttid (HH:MM eller HHMM)"
+        },
+        "days": {
+          "name": "Veckodagar (1 = s\u00f6ndag, 7 = l\u00f6rdag)"
+        }
+      }
+    },
     "force_arm": {
       "fields": {
         "mode": {

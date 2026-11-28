@@ -306,6 +306,5 @@ notify_mobile_v3:
         message: '{{ message }}'
         title: '{{ title | default(''CrashPad'') }}'
       target:
-        entity_id:
-        - notify.yuvaraj
-        - notify.yuvaraj_phone
+        entity_id: notify.yuvraj
+        device_id: 32462176ae232f060e43f6bec3692422

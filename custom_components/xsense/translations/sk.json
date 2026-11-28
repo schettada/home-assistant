@@ -63,7 +63,8 @@
         },
         "menu_options": {
           "recordings": "Nahrávky",
-          "local_mqtt": "Lokálne MQTT (SBS50)"
+          "local_mqtt": "Lokálne MQTT (SBS50)",
+          "local_mqtt_device": "Pripojenie zariadenia"
         }
       },
       "confirm_recording_media_storage_path": {
@@ -74,7 +75,6 @@
         "description": "Lokálne MQTT: SBS50 → Home Assistant MQTT.",
         "data": {
           "station": "Základňová stanica",
-          "enabled": "Povoliť lokálne MQTT",
           "host": "IPv4 adresa brokera",
           "port": "Port brokera",
           "username": "Používateľské meno",
@@ -84,6 +84,15 @@
       "local_mqtt_done": {
         "title": "Lokálne MQTT",
         "description": "Nastavenia odoslané; overte pripojenie v aplikácii X-Sense."
+      },
+      "local_mqtt_device": {
+        "title": "Vyberte detektor",
+        "data": {"device": "Zariadenie"}
+      },
+      "local_mqtt_transport": {
+        "title": "Pripojenie zariadenia",
+        "description": "Ovládanie tohto detektora cez cloud nebude dostupné. Ostatné zariadenia sa nezmenia.",
+        "data": {"local_only": "Používať len miestne MQTT"}
       }
     },
     "error": {
@@ -105,6 +114,9 @@
       },
       "activate": {
         "name": "Aktivované"
+      },
+      "low_co_warning": {
+        "name": "Upozornenie na n\u00edzku koncentr\u00e1ciu oxidu uho\u013enat\u00e9ho"
       },
       "alarm_status": {
         "name": "Stav alarmu"
@@ -189,6 +201,12 @@
       }
     },
     "button": {
+      "gas_drill": {
+        "name": "N\u00e1cvik plynov\u00e9ho poplachu"
+      },
+      "co_drill": {
+        "name": "N\u00e1cvik poplachu oxidu uho\u013enat\u00e9ho"
+      },
       "fire_drill": {
         "name": "Poplachové cvičenie"
       },
@@ -615,6 +633,9 @@
       }
     },
     "switch": {
+      "xcg_night_mode": {
+        "name": "No\u010dn\u00fd re\u017eim"
+      },
       "led_light": {
         "name": "Indikátor LED"
       },
@@ -879,6 +900,24 @@
     }
   },
   "services": {
+    "set_night_schedule": {
+      "name": "No\u010dn\u00fd re\u017eim",
+      "description": "No\u010dn\u00fd re\u017eim: Stav zapnutia; \u010cas za\u010diatku (HH:MM alebo HHMM); \u010cas konca (HH:MM alebo HHMM); Dni v t\u00fd\u017edni (1 = nede\u013ea, 7 = sobota).",
+      "fields": {
+        "enabled": {
+          "name": "Stav zapnutia"
+        },
+        "start_time": {
+          "name": "\u010cas za\u010diatku (HH:MM alebo HHMM)"
+        },
+        "end_time": {
+          "name": "\u010cas konca (HH:MM alebo HHMM)"
+        },
+        "days": {
+          "name": "Dni v t\u00fd\u017edni (1 = nede\u013ea, 7 = sobota)"
+        }
+      }
+    },
     "force_arm": {
       "fields": {
         "mode": {

@@ -63,7 +63,8 @@
         },
         "menu_options": {
           "recordings": "Posnetki",
-          "local_mqtt": "Lokalni MQTT (SBS50)"
+          "local_mqtt": "Lokalni MQTT (SBS50)",
+          "local_mqtt_device": "Povezava naprave"
         }
       },
       "confirm_recording_media_storage_path": {
@@ -74,7 +75,6 @@
         "description": "Lokalni MQTT: SBS50 → Home Assistant MQTT.",
         "data": {
           "station": "Bazna postaja",
-          "enabled": "Omogoči lokalni MQTT",
           "host": "Naslov IPv4 posrednika",
           "port": "Vrata posrednika",
           "username": "Uporabniško ime",
@@ -84,6 +84,15 @@
       "local_mqtt_done": {
         "title": "Lokalni MQTT",
         "description": "Nastavitve poslane; preverite povezavo v aplikaciji X-Sense."
+      },
+      "local_mqtt_device": {
+        "title": "Izberite detektor",
+        "data": {"device": "Naprava"}
+      },
+      "local_mqtt_transport": {
+        "title": "Povezava naprave",
+        "description": "Upravljanje tega detektorja prek oblaka ne bo na voljo. Druge naprave ostanejo nespremenjene.",
+        "data": {"local_only": "Uporabi samo lokalni MQTT"}
       }
     },
     "error": {
@@ -105,6 +114,9 @@
       },
       "activate": {
         "name": "Aktivirano"
+      },
+      "low_co_warning": {
+        "name": "Opozorilo o nizki koncentraciji ogljikovega monoksida"
       },
       "alarm_status": {
         "name": "Stanje alarma"
@@ -189,6 +201,12 @@
       }
     },
     "button": {
+      "gas_drill": {
+        "name": "Vaja ob plinskem alarmu"
+      },
+      "co_drill": {
+        "name": "Vaja ob alarmu za ogljikov monoksid"
+      },
       "fire_drill": {
         "name": "Alarmna vaja"
       },
@@ -615,6 +633,9 @@
       }
     },
     "switch": {
+      "xcg_night_mode": {
+        "name": "No\u010dni na\u010din"
+      },
       "led_light": {
         "name": "Indikator LED"
       },
@@ -879,6 +900,24 @@
     }
   },
   "services": {
+    "set_night_schedule": {
+      "name": "No\u010dni na\u010din",
+      "description": "No\u010dni na\u010din: Stanje omogo\u010denosti; Za\u010detni \u010das (HH:MM ali HHMM); Kon\u010dni \u010das (HH:MM ali HHMM); Dnevi v tednu (1 = nedelja, 7 = sobota).",
+      "fields": {
+        "enabled": {
+          "name": "Stanje omogo\u010denosti"
+        },
+        "start_time": {
+          "name": "Za\u010detni \u010das (HH:MM ali HHMM)"
+        },
+        "end_time": {
+          "name": "Kon\u010dni \u010das (HH:MM ali HHMM)"
+        },
+        "days": {
+          "name": "Dnevi v tednu (1 = nedelja, 7 = sobota)"
+        }
+      }
+    },
     "force_arm": {
       "fields": {
         "mode": {

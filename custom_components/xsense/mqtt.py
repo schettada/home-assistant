@@ -4,11 +4,11 @@ import asyncio
 import contextlib
 import inspect
 import logging
-from collections import defaultdict
-from collections.abc import AsyncGenerator, Callable, Coroutine, Iterable
+from collections import defaultdict, deque
+from collections.abc import AsyncGenerator, Callable, Coroutine
 from functools import partial
 from itertools import chain
-from time import monotonic
+from time import monotonic, perf_counter
 from typing import Any
 
 import aiohttp
@@ -35,7 +35,6 @@ from .python_xsense.mqtt_helper import MQTTHelper
 
 _LOGGER = logging.getLogger(__name__)
 
-INITIAL_SUBSCRIBE_COOLDOWN = 0.5
 UNSUBSCRIBE_COOLDOWN = 0.1
 TIMEOUT_ACK = 10
 RECONNECT_INTERVAL_SECONDS = 15
@@ -94,14 +93,6 @@ class XSenseMQTT:
             set
         )
         self._wildcard_subscriptions: set[Subscription] = set()
-        self._retained_topics: defaultdict[Subscription, set[str]] = defaultdict(set)
-        self._matching_subscriptions_cache: dict[str, list[Subscription]] = {}
-
-        self._subscribe_debouncer = EnsureJobAfterCooldown(
-            INITIAL_SUBSCRIBE_COOLDOWN, self._async_perform_subscriptions
-        )
-        self._max_qos: defaultdict[str, int] = defaultdict(int)  # topic, max qos
-        self._pending_subscriptions: dict[str, int] = {}  # topic, qos
         self._unsubscribe_debouncer = EnsureJobAfterCooldown(
             UNSUBSCRIBE_COOLDOWN, self._async_perform_unsubscribes
         )
@@ -109,11 +100,25 @@ class XSenseMQTT:
 
         # self.topics: list[str] = []
         self.on_data: Callable[[str, bytes], None] | None = None
+        self._message_queue: deque[tuple[Callable[[str, bytes], None], str, bytes]] = deque()
+        self._message_dispatch_handle: asyncio.Handle | None = None
+        self._message_dispatch_stopped = False
+        self._message_stopping_drains = 0
+        self._message_read_deferred = False
+        self._reader_resume_handle: asyncio.Handle | None = None
+        self._message_dispatch_idle: asyncio.Future[None] | None = None
+        self._reader_callback_count = 0
+        self._application_message_count = 0
+        self._max_messages_per_read = 0
+        self._max_reader_duration = 0.0
+        self._max_dispatch_duration = 0.0
+        self._max_message_queue = 0
         self._debug_name = _redact_account_title(config_entry.title)
 
         self.connected = False
         self._connection_lock = asyncio.Lock()
         self._pending_operations: dict[int, asyncio.Future[None]] = {}
+        self._early_publish_mid: int | None = None
         self._direct_subscribe_results: dict[Subscription, asyncio.Future[bool]] = {}
 
         self._misc_timer: asyncio.TimerHandle | None = None
@@ -178,8 +183,37 @@ class XSenseMQTT:
     @callback
     def _async_reader_callback(self, client: mqtt.Client) -> None:
         """Handle reading data from the socket."""
-        if (status := client.loop_read(MAX_PACKETS_TO_READ)) != 0:
-            self._async_on_disconnect(status)
+        if client is not self._mqttc:
+            return
+        if self._message_stopping_drains or self._message_queue or self._message_dispatch_idle is not None:
+            # Do not accept another Paho batch while its predecessor is pending.
+            self._message_read_deferred = True
+            return
+        started = perf_counter()
+        before = self._application_message_count
+        try:
+            if (status := client.loop_read(MAX_PACKETS_TO_READ)) != 0:
+                self._async_on_disconnect(status)
+            elif not self._message_queue and self._has_buffered_socket_data():
+                # An ignored message or protocol packet may not queue dispatch.
+                self._async_schedule_reader_resume()
+        finally:
+            self._reader_callback_count += 1
+            self._max_messages_per_read = max(self._max_messages_per_read, self._application_message_count - before)
+            self._max_reader_duration = max(self._max_reader_duration, perf_counter() - started)
+
+    @property
+    def callback_diagnostics(self) -> dict[str, int | float]:
+        """Return aggregate timings/counts without topics, identities or payloads."""
+        return {
+            "reader_callbacks": self._reader_callback_count,
+            "application_messages": self._application_message_count,
+            "max_messages_per_read": self._max_messages_per_read,
+            "max_reader_seconds": round(self._max_reader_duration, 6),
+            "max_dispatch_seconds": round(self._max_dispatch_duration, 6),
+            "queued_messages": len(self._message_queue),
+            "max_queued_messages": self._max_message_queue,
+        }
 
     # unchanged / removed import
     @callback
@@ -291,7 +325,13 @@ class XSenseMQTT:
         self, topic: str, payload: PublishPayloadType, qos: int, retain: bool
     ) -> None:
         """Publish a MQTT message."""
-        msg_info = self._mqttc.publish(topic, payload, qos, retain)
+        # Paho can deliver a QoS 0 callback inside publish(), before it returns the MID.
+        self._early_publish_mid = -1
+        try:
+            msg_info = self._mqttc.publish(topic, payload, qos, retain)
+            acknowledged = self._early_publish_mid == msg_info.mid
+        finally:
+            self._early_publish_mid = None
         _LOGGER.debug(
             "Transmitting%s message on %s: '%s', mid: %s, qos: %s",
             " retained" if retain else "",
@@ -300,7 +340,8 @@ class XSenseMQTT:
             msg_info.mid,
             qos,
         )
-        await self._async_wait_for_mid_or_raise(msg_info.mid, msg_info.rc)
+        if not acknowledged or msg_info.rc != 0:
+            await self._async_wait_for_mid_or_raise(msg_info.mid, msg_info.rc)
 
     async def _async_run_connection_job[T](self, func: Callable[..., T], *args: Any) -> T:
         """Keep the connection lock held until a Paho worker stops using the client."""
@@ -373,6 +414,7 @@ class XSenseMQTT:
         result: int | None = None
         # self._available_future = client_available
         self._should_reconnect = True
+        self._message_dispatch_stopped = False
         try:
             result = await self._async_open_connection()
         except (XSenseError, aiohttp.ClientError) as err:
@@ -460,11 +502,19 @@ class XSenseMQTT:
         when Home Assistant is shut down.
         """
 
+        await self.async_drain_messages(stop_receiving=True)
+        self._message_dispatch_stopped = True
+        self._message_read_deferred = False
+        if self._reader_resume_handle is not None:
+            self._reader_resume_handle.cancel()
+            self._reader_resume_handle = None
+        if self._message_dispatch_handle is not None:
+            self._message_dispatch_handle.cancel()
+            self._message_dispatch_handle = None
+        self._message_queue.clear()
         self._should_reconnect = False
         self._connection_generation += 1
         try:
-            await self._subscribe_debouncer.async_cleanup()
-            self._subscribe_debouncer.set_timeout(INITIAL_SUBSCRIBE_COOLDOWN)
             await self._unsubscribe_debouncer.async_cleanup()
             await self._async_perform_unsubscribes()
             if pending := list(self._pending_operations.values()):
@@ -477,7 +527,6 @@ class XSenseMQTT:
                 self._async_cancel_reconnect()
                 if disconnect_paho_client:
                     self._mqttc.disconnect()
-            self._matching_subscriptions_cache.clear()
 
     # unchanged
     @callback
@@ -487,7 +536,6 @@ class XSenseMQTT:
         """Restore tracked subscriptions after reload."""
         for subscription in subscriptions:
             self._async_track_subscription(subscription)
-        self._matching_subscriptions_cache.clear()
 
     # unchanged
     @callback
@@ -496,7 +544,6 @@ class XSenseMQTT:
 
         This method does not send a SUBSCRIBE message to the broker.
 
-        The caller is responsible clearing the cache of _matching_subscriptions.
         """
         if subscription.is_simple_match:
             self._simple_subscriptions[subscription.topic].add(subscription)
@@ -510,7 +557,6 @@ class XSenseMQTT:
 
         This method does not send an UNSUBSCRIBE message to the broker.
 
-        The caller is responsible clearing the cache of _matching_subscriptions.
         """
         topic = subscription.topic
         try:
@@ -523,24 +569,6 @@ class XSenseMQTT:
                 self._wildcard_subscriptions.remove(subscription)
         except (KeyError, ValueError) as exc:
             raise xsense_error("subscription_remove_twice") from exc
-
-    # unchanged
-    @callback
-    def _async_queue_subscriptions(
-        self, subscriptions: Iterable[tuple[str, int]], queue_only: bool = False
-    ) -> None:
-        """Queue requested subscriptions."""
-        for subscription in subscriptions:
-            topic, qos = subscription
-            if (max_qos := self._max_qos[topic]) < qos:
-                self._max_qos[topic] = (max_qos := qos)
-            self._pending_subscriptions[topic] = max_qos
-            # Cancel any pending unsubscribe since we are subscribing now
-            if topic in self._pending_unsubscribes:
-                self._pending_unsubscribes.remove(topic)
-        if queue_only:
-            return
-        self._subscribe_debouncer.async_schedule()
 
     # unchanged
     def _exception_message(
@@ -606,7 +634,6 @@ class XSenseMQTT:
         )
 
         self._async_track_subscription(subscription)
-        self._matching_subscriptions_cache.clear()
 
         if self.connected:
             generation = self._connection_generation
@@ -649,9 +676,6 @@ class XSenseMQTT:
     def _async_remove(self, subscription: Subscription) -> None:
         """Remove subscription."""
         self._async_untrack_subscription(subscription)
-        self._matching_subscriptions_cache.clear()
-        if subscription in self._retained_topics:
-            del self._retained_topics[subscription]
         # Only unsubscribe if currently connected
         if self.connected:
             self._async_unsubscribe(subscription.topic)
@@ -660,17 +684,8 @@ class XSenseMQTT:
     def _async_unsubscribe(self, topic: str) -> None:
         """Unsubscribe from a topic."""
         if self._is_active_subscription(topic):
-            if self._max_qos[topic] == 0:
-                return
-            subs = self._matching_subscriptions(topic)
-            self._max_qos[topic] = max(sub.qos for sub in subs)
             # Other subscriptions on topic remaining - don't unsubscribe.
             return
-        if topic in self._max_qos:
-            del self._max_qos[topic]
-        if topic in self._pending_subscriptions:
-            # Avoid any pending subscription to be executed
-            del self._pending_subscriptions[topic]
 
         self._pending_unsubscribes.add(topic)
         self._unsubscribe_debouncer.async_schedule()
@@ -685,13 +700,16 @@ class XSenseMQTT:
         # Cancellation propagates, retaining subscription intent for reconnect.
         if generation is None:
             generation = self._connection_generation
+        restored_qos: dict[str, int] = {}
         for subscription in self.subscriptions:
             if not self.connected or generation != self._connection_generation:
                 return
             if not self._is_tracked_subscription(subscription):
                 continue
             try:
-                await self._async_perform_subscription(subscription)
+                if restored_qos.get(subscription.topic) != subscription.qos:
+                    restored_qos.pop(subscription.topic, None)
+                    await self._async_perform_subscription(subscription)
             except Exception as exc:  # noqa: BLE001 - MQTT client errors vary by transport.
                 if not self.connected or generation != self._connection_generation:
                     return
@@ -700,13 +718,13 @@ class XSenseMQTT:
                 if (result := self._direct_subscribe_results.get(subscription)) and not result.done():
                     result.set_result(False)
                 self._async_untrack_subscription(subscription)
-                self._matching_subscriptions_cache.clear()
                 _LOGGER.warning(
                     "Could not subscribe to X-Sense MQTT topic (%s)", type(exc).__name__
                 )
             else:
                 if generation != self._connection_generation:
                     return
+                restored_qos[subscription.topic] = subscription.qos
                 if (result := self._direct_subscribe_results.get(subscription)) and not result.done():
                     result.set_result(True)
 
@@ -781,23 +799,6 @@ class XSenseMQTT:
 
         self._async_connection_result(True)
 
-    # def _async_queue_resubscribe
-    def _matching_subscriptions(self, topic: str) -> list[Subscription]:
-        if topic in self._matching_subscriptions_cache:
-            return self._matching_subscriptions_cache[topic]
-        subscriptions: list[Subscription] = []
-        if topic in self._simple_subscriptions:
-            subscriptions.extend(self._simple_subscriptions[topic])
-        subscriptions.extend(
-            subscription
-            for subscription in self._wildcard_subscriptions
-            # mypy doesn't know that complex_matcher is always set when
-            # is_simple_match is False
-            if subscription.complex_matcher(topic)  # type: ignore[misc]
-        )
-        self._matching_subscriptions_cache[topic] = subscriptions
-        return subscriptions
-
     @callback
     def _async_mqtt_on_message(
         self, _mqttc: mqtt.Client, _userdata: None, msg: mqtt.MQTTMessage
@@ -808,9 +809,97 @@ class XSenseMQTT:
             topic.endswith(("/update/accepted", "/update/documents", "/update/rejected"))
         ):
             return
+        if topic.endswith("/shadow/name/2nd_haparamup/update") and msg.retain:
+            return
 
-        if self.on_data is not None:
-            self.on_data(topic, msg.payload)
+        if self.on_data is not None and not self._message_dispatch_stopped and not self._message_stopping_drains:
+            # Paho can read many packets per loop_read despite its max_packets
+            # argument. Preserve every message, but yield between HA updates.
+            self._message_queue.append((self.on_data, topic, msg.payload))
+            self._application_message_count += 1
+            self._max_message_queue = max(self._max_message_queue, len(self._message_queue))
+            if self._message_dispatch_handle is None:
+                self._message_dispatch_handle = self.loop.call_soon(self._async_dispatch_message)
+
+    async def async_drain_messages(self, *, stop_receiving: bool = False) -> None:
+        """Wait for an active handler before draining, without nesting deliveries."""
+        if stop_receiving:
+            self._message_stopping_drains += 1
+        try:
+            while not self._message_dispatch_stopped:
+                if self._message_dispatch_idle is not None:
+                    await asyncio.shield(self._message_dispatch_idle)
+                elif self._message_queue:
+                    if self._message_dispatch_handle is None:
+                        self._message_dispatch_handle = self.loop.call_soon(self._async_dispatch_message)
+                    await asyncio.sleep(0)
+                else:
+                    break
+            if stop_receiving:
+                self._message_dispatch_stopped = True
+                self._message_read_deferred = False
+                if self._reader_resume_handle is not None:
+                    self._reader_resume_handle.cancel()
+                    self._reader_resume_handle = None
+        finally:
+            if stop_receiving:
+                self._message_stopping_drains -= 1
+                if (
+                    not self._message_stopping_drains
+                    and not self._message_dispatch_stopped
+                    and not self._message_queue
+                    and (self._message_read_deferred or self._has_buffered_socket_data())
+                ):
+                    self._message_read_deferred = False
+                    self._async_schedule_reader_resume()
+
+    @callback
+    def _async_resume_message_reader(self) -> None:
+        """Consume buffered SSL/WebSocket data without waiting for a new fd edge."""
+        self._reader_resume_handle = None
+        if not self._message_dispatch_stopped:
+            self._async_reader_callback(self._mqttc)
+
+    @callback
+    def _async_dispatch_message(self) -> None:
+        """Deliver one received message per event-loop turn, in receipt order."""
+        if self._message_dispatch_idle is not None:
+            return
+        self._message_dispatch_handle = None
+        if self._message_dispatch_stopped or not self._message_queue:
+            return
+        receive, topic, payload = self._message_queue.popleft()
+        idle = self.loop.create_future()
+        self._message_dispatch_idle = idle
+        started = perf_counter()
+        try:
+            receive(topic, payload)
+        except Exception as err:  # noqa: BLE001 - Isolate failures like Paho's suppressed callbacks.
+            _LOGGER.error("Error processing X-Sense MQTT message (%s)", type(err).__name__)
+        finally:
+            self._message_dispatch_idle = None
+            idle.set_result(None)
+            self._max_dispatch_duration = max(self._max_dispatch_duration, perf_counter() - started)
+            if (
+                self._message_queue
+                and not self._message_dispatch_stopped
+                and self._message_dispatch_handle is None
+            ):
+                self._message_dispatch_handle = self.loop.call_soon(self._async_dispatch_message)
+            elif not self._message_stopping_drains and not self._message_queue and (
+                self._message_read_deferred or self._has_buffered_socket_data()
+            ):
+                self._message_read_deferred = False
+                self._async_schedule_reader_resume()
+
+    def _async_schedule_reader_resume(self) -> None:
+        if not self._message_dispatch_stopped and not self._message_stopping_drains and self._reader_resume_handle is None:
+            self._reader_resume_handle = self.loop.call_soon(self._async_resume_message_reader)
+
+    def _has_buffered_socket_data(self) -> bool:
+        """Check for decrypted bytes that won't trigger another fd notification."""
+        pending = getattr(self._mqttc.socket(), "pending", None)
+        return not self._message_dispatch_stopped and pending is not None and pending() > 0
 
     @callback
     def _async_mqtt_on_subscribe(
@@ -845,7 +934,11 @@ class XSenseMQTT:
         # The callback signature for on_unsubscribe is different from on_subscribe
         # see https://github.com/eclipse/paho.mqtt.python/issues/687
         # properties and reason codes are not used in Home Assistant
-        future = self._async_get_mid_future(mid)
+        future = self._pending_operations.get(mid)
+        if future is None:
+            if self._early_publish_mid is not None:
+                self._early_publish_mid = mid
+            return
         if future.done():
             # Timed out or cancelled
             return
@@ -916,8 +1009,6 @@ class XSenseMQTT:
         if result_code != 0:
             raise xsense_error("mqtt_error", error=mqtt.error_string(result_code))
 
-        # Create the mid event if not created, either _mqtt_handle_mid or
-        # _async_wait_for_mid_or_raise may be executed first.
         future = self._async_get_mid_future(mid)
         loop = self.hass.loop
         timer_handle = loop.call_later(TIMEOUT_ACK, self._async_timeout_mid, future)

@@ -13,7 +13,6 @@ from .constant import (
     MUTEON_KEY,
     POWERON_KEY,
     DEVON_KEY,
-    TIMERON_KEY,
     COOLDOWN_KEY,
     PTCON_KEY,
     LIGHTON_KEY,
@@ -25,7 +24,6 @@ from .constant import (
     MCU_FIRMWARE_VERSION_KEY,
     MCU_HARDWARE_MODEL_KEY,
     CTLSTATUS_KEY,
-    TIMEROFF_KEY,
     ECOLEVEL_KEY,
     CHILDLOCKON_KEY,
     TEMPOFFSET_KEY,
@@ -37,6 +35,10 @@ from .constant import (
     HORIZONTAL_OSCILLATION_KEY,
     HORIZONTAL_OSCILLATION_ANGLE_KEY,
     HORIZONTAL_ANGLE_ADJ_KEY,
+    CRUISECONF_KEY,
+    HEATER_AXIS_HORIZONTAL_SPANS,
+    HEATER_AXIS_VERTICAL_SPANS,
+    OscillationMode,
     DreoHeaterMode,
     DreoHeaterFunction,
     DreoHeaterHeatMode,
@@ -58,6 +60,18 @@ _LOGGER = logging.getLogger(__name__)
 AIRFLOWMODE_DIRECT = 1
 AIRFLOWMODE_360 = 2
 
+# Heaters report faults in the "wrong" field (the same field dehumidifiers use for their error code).
+# 0 means no fault. A DR-HSH026S (reports itself as DR-HSH006S) sent 64 while it was tipped over
+# and showing P4, and 0 once it was stood back up (issue #979). The codes behind the other faults in
+# the manual (E1/E2 temperature sensor open/short circuit, FF overheat) haven't been captured yet,
+# so any other non-zero value is reported as FAULT_OTHER, with the raw value in fault_code.
+FAULT_CODE_KEY = "wrong"
+FAULT_OK = "ok"
+FAULT_TIP_OVER = "tip_over"
+FAULT_OTHER = "other"
+FAULT_OPTIONS = [FAULT_OK, FAULT_TIP_OVER, FAULT_OTHER]
+FAULT_CODE_MAP = {0: FAULT_OK, 64: FAULT_TIP_OVER}
+
 if TYPE_CHECKING:
     from pydreo import PyDreo
 
@@ -78,14 +92,13 @@ class PyDreoHeater(PyDreoBaseDevice):
         self._temperature = None
         self._mute_on = None
         self._fixed_conf = None
+        self._fault_code = None
         self._dev_on = None
-        self._timer_on = None
         self._cooldown = None
         self._ptc_on = None
         self._light_on = None
         self._led_kept_on = None
         self._ctlstatus = None
-        self._timer_off = None
         self._ecolevel = None
         self._childlockon = None
         self._tempoffset = None
@@ -110,14 +123,16 @@ class PyDreoHeater(PyDreoBaseDevice):
         self._hoscangle = None
         self._hangleadj = None
 
+        # Heaters with separate horizontal and vertical oscillation (axis_oscillation): the oscillation
+        # arcs as (top, right, bottom, left) degrees, parsed from "cruiseconf".
+        self._cruise_conf = None
+
         # Check if the device has a speed range defined in the device definition
         # If not, parse the speed range from the details
         if device_definition.device_ranges is not None and HEAT_RANGE in device_definition.device_ranges:
             self._htalevel_range = device_definition.device_ranges[HEAT_RANGE]
         if device_definition.device_ranges is not None and COOL_RANGE in device_definition.device_ranges:
             self._coollevel_range = device_definition.device_ranges[COOL_RANGE]
-
-        self._timeron = None
 
     @property
     def poweron(self):
@@ -320,6 +335,15 @@ class PyDreoHeater(PyDreoBaseDevice):
             if self._oscmode == value:
                 _LOGGER.debug("oscmode: oscmode - value already %s, skipping command", value)
                 return
+            if self._heaterDeviceDefinition.axis_oscillation:
+                if value not in range(OscillationMode.BOTH + 1):
+                    # Only the horizontal and vertical bits exist; the device rejects anything else (issue #982).
+                    _LOGGER.error("oscmode: oscmode %s is not a combination of the horizontal and vertical axes.", value)
+                    return
+                # The per-axis switches build on this value, so keep it locally once sent.
+                self._send_command(OSCMODE_KEY, value)
+                self._oscmode = value
+                return
             self._send_command(OSCMODE_KEY, value)
         else:
             _LOGGER.error("oscmode: Attempting to set oscmode on a device that doesn't support it.")
@@ -467,6 +491,31 @@ class PyDreoHeater(PyDreoBaseDevice):
         return self._mcu_hardware_model
 
     @property
+    def fault_code(self) -> int | None:
+        """The raw fault code ("wrong") the heater reports; 0 means no fault, None if never reported."""
+        return self._fault_code
+
+    @property
+    def fault(self) -> str | None:
+        """The current fault: FAULT_OK, FAULT_TIP_OVER, or FAULT_OTHER for a code that isn't mapped yet."""
+        if self._fault_code is None:
+            return None
+        return FAULT_CODE_MAP.get(self._fault_code, FAULT_OTHER)
+
+    @property
+    def has_fault(self) -> bool | None:
+        """True while the heater reports any fault."""
+        if self._fault_code is None:
+            return None
+        return self._fault_code != 0
+
+    @staticmethod
+    def _parse_fault_code(value) -> int | None:
+        if isinstance(value, int) and not isinstance(value, bool):
+            return value
+        return None
+
+    @property
     def ctlstatus(self) -> bool:
         """Returns `True` if ctlstatus is on."""
         return self._ctlstatus
@@ -602,13 +651,17 @@ class PyDreoHeater(PyDreoBaseDevice):
     @property
     def horizontally_oscillating(self) -> bool:
         """Returns `True` if horizontal oscillation is on."""
+        if self._heaterDeviceDefinition.axis_oscillation:
+            return self._axis_oscillating(OscillationMode.HORIZONTAL)
         return self._hoscon
 
     @horizontally_oscillating.setter
     def horizontally_oscillating(self, value: bool) -> None:
         """Enable or disable horizontal oscillation"""
         _LOGGER.debug("horizontally_oscillating: horizontally_oscillating.setter(%s) --> %s", self.name, value)
-        if self._hoscon is not None:
+        if self._heaterDeviceDefinition.axis_oscillation:
+            self._set_axis_oscillating(OscillationMode.HORIZONTAL, value)
+        elif self._hoscon is not None:
             if self._hoscon == value:
                 _LOGGER.debug("horizontally_oscillating: horizontally_oscillating - value already %s, skipping command", value)
                 return
@@ -673,6 +726,100 @@ class PyDreoHeater(PyDreoBaseDevice):
         self._send_command(HORIZONTAL_ANGLE_ADJ_KEY, value)
 
     @property
+    def vertically_oscillating(self) -> bool | None:
+        """Returns `True` if vertical oscillation is on, on heaters with separate oscillation axes."""
+        if not self._heaterDeviceDefinition.axis_oscillation:
+            return None
+        return self._axis_oscillating(OscillationMode.VERTICAL)
+
+    @vertically_oscillating.setter
+    def vertically_oscillating(self, value: bool) -> None:
+        """Enable or disable vertical oscillation"""
+        _LOGGER.debug("vertically_oscillating: vertically_oscillating.setter(%s) --> %s", self.name, value)
+        if not self._heaterDeviceDefinition.axis_oscillation:
+            _LOGGER.error("vertically_oscillating: Attempting to set vertical oscillation on a device that doesn't support it.")
+            return
+        self._set_axis_oscillating(OscillationMode.VERTICAL, value)
+
+    def _axis_oscillating(self, axis: OscillationMode) -> bool | None:
+        """Whether the given axis bit is set in "oscmode"."""
+        if self._oscmode is None:
+            return None
+        return bool(self._oscmode & axis)
+
+    def _set_axis_oscillating(self, axis: OscillationMode, value: bool) -> None:
+        """Turn one oscillation axis on or off, keeping the other as it is.
+
+        Both axes travel in one "oscmode" bitmask, which the oscmode setter keeps locally once sent:
+        turning one axis on right after the other then composes instead of the second overwriting the first.
+        """
+        if self._oscmode is None:
+            _LOGGER.error("_set_axis_oscillating: Attempting to set oscillation on a device that doesn't report oscmode.")
+            return
+        new_oscmode = (self._oscmode | axis) if value else (self._oscmode & ~axis)
+        self.oscmode = new_oscmode & OscillationMode.BOTH
+
+    @property
+    def horizontal_oscillation_span(self) -> int | None:
+        """Get the horizontal oscillation arc in degrees, on heaters with separate oscillation axes."""
+        if not self._heaterDeviceDefinition.axis_oscillation or self._cruise_conf is None:
+            return None
+        _, right, _, left = self._cruise_conf
+        return right - left
+
+    @horizontal_oscillation_span.setter
+    def horizontal_oscillation_span(self, value: int) -> None:
+        """Set the horizontal oscillation arc. It is kept centred where it is (straight ahead in the app)."""
+        value = int(value)
+        _LOGGER.debug("horizontal_oscillation_span: horizontal_oscillation_span.setter(%s) --> %s", self.name, value)
+        if self.horizontal_oscillation_span is None:
+            _LOGGER.error("horizontal_oscillation_span: Attempting to set horizontal oscillation angle on a device that doesn't support it.")
+            return
+        if value not in HEATER_AXIS_HORIZONTAL_SPANS:
+            _LOGGER.error("horizontal_oscillation_span: %s is not one of %s", value, HEATER_AXIS_HORIZONTAL_SPANS)
+            return
+        if self.horizontal_oscillation_span == value:
+            _LOGGER.debug("horizontal_oscillation_span: value already %s, skipping command", value)
+            return
+        top, right, bottom, left = self._cruise_conf
+        center = (right + left) // 2
+        self._send_cruise_conf((top, center + value // 2, bottom, center - value // 2))
+
+    @property
+    def vertical_oscillation_span(self) -> int | None:
+        """Get the vertical oscillation arc in degrees, on heaters with separate oscillation axes."""
+        if not self._heaterDeviceDefinition.axis_oscillation or self._cruise_conf is None:
+            return None
+        top, _, bottom, _ = self._cruise_conf
+        return top - bottom
+
+    @vertical_oscillation_span.setter
+    def vertical_oscillation_span(self, value: int) -> None:
+        """Set the vertical oscillation arc. The bottom stays where it is and the top moves."""
+        value = int(value)
+        _LOGGER.debug("vertical_oscillation_span: vertical_oscillation_span.setter(%s) --> %s", self.name, value)
+        if self.vertical_oscillation_span is None:
+            _LOGGER.error("vertical_oscillation_span: Attempting to set vertical oscillation angle on a device that doesn't support it.")
+            return
+        if value not in HEATER_AXIS_VERTICAL_SPANS:
+            _LOGGER.error("vertical_oscillation_span: %s is not one of %s", value, HEATER_AXIS_VERTICAL_SPANS)
+            return
+        if self.vertical_oscillation_span == value:
+            _LOGGER.debug("vertical_oscillation_span: value already %s, skipping command", value)
+            return
+        _, right, bottom, left = self._cruise_conf
+        self._send_cruise_conf((bottom + value, right, bottom, left))
+
+    def _send_cruise_conf(self, conf: tuple[int, int, int, int]) -> None:
+        """Send both oscillation arcs as "top,right,bottom,left".
+
+        Both arcs travel in one key, so the value is kept locally once sent: a horizontal and a vertical
+        change made back to back then compose instead of the second overwriting the first.
+        """
+        self._send_command(CRUISECONF_KEY, ",".join(str(part) for part in conf))
+        self._cruise_conf = conf
+
+    @property
     def lightmode(self) -> int | None:
         """Get the display mode: 0 off, 1 on, 2 auto-brightness"""
         return self._lightmode
@@ -712,6 +859,20 @@ class PyDreoHeater(PyDreoBaseDevice):
             return None
         return (left, right)
 
+    @staticmethod
+    def _parse_cruise_conf(value) -> tuple[int, int, int, int] | None:
+        """Parse a "top,right,bottom,left" oscillation arcs string into a tuple of degrees."""
+        if not isinstance(value, str):
+            return None
+        parts = value.split(",")
+        if len(parts) != 4:
+            return None
+        try:
+            top, right, bottom, left = (int(part) for part in parts)
+        except ValueError:
+            return None
+        return (top, right, bottom, left)
+
     def update_state(self, state: dict):
         """Process the state dictionary from the REST API."""
         super().update_state(state)  # handles _is_on
@@ -736,20 +897,17 @@ class PyDreoHeater(PyDreoBaseDevice):
         self._hoscon = self.get_state_update_value(state, HORIZONTAL_OSCILLATION_KEY)
         self._hoscangle = self._parse_hoscangle(self.get_state_update_value(state, HORIZONTAL_OSCILLATION_ANGLE_KEY))
         self._hangleadj = self.get_state_update_value(state, HORIZONTAL_ANGLE_ADJ_KEY)
+        self._cruise_conf = self._parse_cruise_conf(self.get_state_update_value(state, CRUISECONF_KEY))
         self._oscon = self.get_state_update_value(state, OSCON_KEY)
         self._oscangle = self.get_state_update_value(state, OSCANGLE_KEY)
         self._oscmode = self.get_state_update_value(state, OSCMODE_KEY)
         self._mute_on = self.get_state_update_value(state, MUTEON_KEY)
         self._dev_on = self.get_state_update_value(state, DEVON_KEY)
-        timeron = self.get_state_update_value(state, TIMERON_KEY)
-        self._timer_on = timeron.get("du") if isinstance(timeron, dict) else None
         self._cooldown = self.get_state_update_value(state, COOLDOWN_KEY)
         self._ptc_on = self.get_state_update_value(state, PTCON_KEY)
         self._light_on = self.get_state_update_value(state, LIGHTON_KEY)
         self._led_kept_on = self.get_state_update_value(state, LEDKEPTON_KEY)
         self._ctlstatus = self.get_state_update_value(state, CTLSTATUS_KEY)
-        timeroff = self.get_state_update_value(state, TIMEROFF_KEY)
-        self._timer_off = timeroff.get("du") if isinstance(timeroff, dict) else None
         self._ecolevel = self.get_state_update_value(state, ECOLEVEL_KEY)
         self._childlockon = self.get_state_update_value(state, CHILDLOCKON_KEY)
         self._tempoffset = self.get_state_update_value(state, TEMPOFFSET_KEY)
@@ -760,6 +918,7 @@ class PyDreoHeater(PyDreoBaseDevice):
         self._mcu_firmware_version = self.get_state_update_value(state, MCU_FIRMWARE_VERSION_KEY)
         self._mcu_hardware_model = self.get_state_update_value(state, MCU_HARDWARE_MODEL_KEY)
         self._fixed_conf = self.get_state_update_value(state, FIXEDCONF_KEY)
+        self._fault_code = self._parse_fault_code(self.get_state_update_value(state, FAULT_CODE_KEY))
 
     def handle_server_update(self, message):
         """Process a websocket update"""
@@ -822,6 +981,10 @@ class PyDreoHeater(PyDreoBaseDevice):
         if isinstance(val_hangleadj, int) and not isinstance(val_hangleadj, bool):
             self._hangleadj = val_hangleadj
 
+        val_cruise_conf = self._parse_cruise_conf(self.get_server_update_key_value(message, CRUISECONF_KEY))
+        if val_cruise_conf is not None:
+            self._cruise_conf = val_cruise_conf
+
         val_oscon = self.get_server_update_key_value(message, OSCON_KEY)
         if isinstance(val_oscon, bool):
             self._oscon = val_oscon
@@ -841,11 +1004,6 @@ class PyDreoHeater(PyDreoBaseDevice):
         val_devon = self.get_server_update_key_value(message, DEVON_KEY)
         if isinstance(val_devon, bool):
             self._dev_on = val_devon
-
-        # TODO: This seems wrong; unsure if we need to parse DU out of this like we do in the intial state.
-        val_timeron = self.get_server_update_key_value(message, TIMERON_KEY)
-        if isinstance(val_timeron, int):
-            self._timeron = val_timeron
 
         val_cooldown = self.get_server_update_key_value(message, COOLDOWN_KEY)
         if isinstance(val_cooldown, int):
@@ -871,10 +1029,6 @@ class PyDreoHeater(PyDreoBaseDevice):
         val_ctlstatus = self.get_server_update_key_value(message, CTLSTATUS_KEY)
         if isinstance(val_ctlstatus, str):
             self._ctlstatus = val_ctlstatus
-
-        val_timer_off = self.get_server_update_key_value(message, TIMEROFF_KEY)
-        if isinstance(val_timer_off, int):
-            self._timer_off = val_timer_off
 
         val_ecolevel = self.get_server_update_key_value(message, ECOLEVEL_KEY)
         if isinstance(val_ecolevel, int):
@@ -907,3 +1061,9 @@ class PyDreoHeater(PyDreoBaseDevice):
         val_fixed_conf = self.get_server_update_key_value(message, FIXEDCONF_KEY)
         if isinstance(val_fixed_conf, str):
             self._fixed_conf = val_fixed_conf
+
+        val_fault_code = self._parse_fault_code(self.get_server_update_key_value(message, FAULT_CODE_KEY))
+        if val_fault_code is not None:
+            if val_fault_code != self._fault_code:
+                _LOGGER.debug("handle_server_update: %s fault code %s -> %s", self.name, self._fault_code, val_fault_code)
+            self._fault_code = val_fault_code

@@ -121,10 +121,10 @@ async def async_setup_entry(
         entry,
         coordinator,
         async_add_entities,
-        lambda: [
-            *_ai_detection_event_entities(coordinator),
-            *_motion_event_entities(coordinator),
-            *_mailbox_alarm_event_entities(coordinator),
+        lambda should_add, devices: [
+            *_ai_detection_event_entities(coordinator, should_add, devices),
+            *_motion_event_entities(coordinator, should_add, devices),
+            *_mailbox_alarm_event_entities(coordinator, should_add, devices),
         ],
     )
 
@@ -441,21 +441,30 @@ class XSenseMailboxAlarmEventEntity(XSenseEntity, EventEntity):
 
 def _ai_detection_event_entities(
     coordinator: XSenseDataUpdateCoordinator,
+    should_add=None,
+    devices=None,
 ) -> list[XSenseEventEntity]:
     """Return X-Sense event entities for supported cameras."""
     entities: list[XSenseEventEntity] = []
     data = coordinator.data or {}
     stations = data.get("stations", {})
-    devices = data.get("devices", {})
+    devices = data.get("devices", {}) if devices is None else devices
+    description = AI_DETECTION_DESCRIPTION
 
     for station in stations.values():
-        if AI_DETECTION_DESCRIPTION.exists_fn(station):
+        if (
+            description.exists_fn(station) if should_add is None
+            else should_add(station, description.key, description.exists_fn)
+        ):
             entities.append(
                 XSenseEventEntity(coordinator, station, AI_DETECTION_DESCRIPTION)
             )
 
     for device in devices.values():
-        if not AI_DETECTION_DESCRIPTION.exists_fn(device):
+        if not (
+            description.exists_fn(device) if should_add is None
+            else should_add(device, description.key, description.exists_fn)
+        ):
             continue
 
         entities.append(
@@ -473,21 +482,30 @@ def _ai_detection_event_entities(
 
 def _motion_event_entities(
     coordinator: XSenseDataUpdateCoordinator,
+    should_add=None,
+    devices=None,
 ) -> list[XSenseMotionEventEntity]:
     """Return X-Sense motion event entities for supported cameras."""
     entities: list[XSenseMotionEventEntity] = []
     data = coordinator.data or {}
     stations = data.get("stations", {})
-    devices = data.get("devices", {})
+    devices = data.get("devices", {}) if devices is None else devices
+    description = MOTION_DESCRIPTION
 
     for station in stations.values():
-        if MOTION_DESCRIPTION.exists_fn(station):
+        if (
+            description.exists_fn(station) if should_add is None
+            else should_add(station, description.key, description.exists_fn)
+        ):
             entities.append(
                 XSenseMotionEventEntity(coordinator, station, MOTION_DESCRIPTION)
             )
 
     for device in devices.values():
-        if not MOTION_DESCRIPTION.exists_fn(device):
+        if not (
+            description.exists_fn(device) if should_add is None
+            else should_add(device, description.key, description.exists_fn)
+        ):
             continue
 
         entities.append(
@@ -505,9 +523,13 @@ def _motion_event_entities(
 
 def _mailbox_alarm_event_entities(
     coordinator: XSenseDataUpdateCoordinator,
+    should_add=None,
+    devices=None,
 ) -> list[XSenseMailboxAlarmEventEntity]:
     """Return mailbox alarm events for SBS50 mailbox children."""
     data = coordinator.data or {}
+    devices = data.get("devices", {}) if devices is None else devices
+    description = MAILBOX_ALARM_DESCRIPTION
     return [
         XSenseMailboxAlarmEventEntity(
             coordinator,
@@ -515,8 +537,11 @@ def _mailbox_alarm_event_entities(
             MAILBOX_ALARM_DESCRIPTION,
             station_id=_device_station_id(device),
         )
-        for device in data.get("devices", {}).values()
-        if MAILBOX_ALARM_DESCRIPTION.exists_fn(device)
+        for device in devices.values()
+        if (
+            description.exists_fn(device) if should_add is None
+            else should_add(device, description.key, description.exists_fn)
+        )
     ]
 
 

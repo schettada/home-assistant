@@ -4,20 +4,24 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
+from collections.abc import Callable
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime, timedelta
+from time import perf_counter
 from typing import Any
 
 import aiohttp
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD, EVENT_HOMEASSISTANT_STARTED
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_call_later, async_track_time_interval
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util.logging import catch_log_exception
 
+from .callback_timing import CallbackTiming, StateWriteProbe
 from .const import (
     CAMERA_AI_HISTORY_SCAN_INTERVAL,
     CAMERA_AI_SERVICE_AVAILABLE,
@@ -27,6 +31,8 @@ from .const import (
     LOGGER,
     POLL_INTERVAL_MIN,
 )
+from .identity_store import MQTTDiscoveryValidation
+from .local_transport import local_device_key, restore_local_devices
 from .mqtt import DEFAULT_ENCODING, DEFAULT_SUBSCRIBE_QOS, XSenseMQTT
 from .python_xsense import (
     AsyncXSense,
@@ -36,6 +42,7 @@ from .python_xsense import (
 )
 from .python_xsense.async_xsense import camera_addx_serial, is_camera_entity
 from .python_xsense.base import (
+    _child_state_identifiers,
     _child_state_items,
     _merge_top_level_child_state,
     _state_child_device,
@@ -79,8 +86,21 @@ from .python_xsense.exceptions import (
     NotFoundError,
     SessionExpired,
 )
+from .python_xsense.mapping import bool_state
+from .python_xsense.station import Station
 
 _IGNORED_TOPIC_SUFFIXES = ("/update/accepted", "/update/documents", "/update/rejected")
+_LOCAL_MQTT_SETTINGS_REPORT = "/shadow/name/2nd_haparamup/update"
+_LOCAL_MQTT_LINK_REPORT = "/shadow/name/2nd_halinkup/update"
+_LOCAL_MQTT_CONFIRM_TIMEOUT = 60
+_MAINPAGE_ROUTING_FIELDS = frozenset({"stationSN", "stationSn", "devs"})
+_STATION_NETWORK_FIELDS = frozenset({"wifiRSSI", "wifiRssi", "ssid", "ip", "wifi_sw"})
+_SCOPED_STATION_FIELDS = _STATION_NETWORK_FIELDS | {"stationSN", "stationSn"}
+_FLAT_AVAILABILITY_FIELDS = _SCOPED_STATION_FIELDS | {"online", "onLine", "safeMode", "devs"}
+_FLAT_AVAILABILITY_CHILD_FIELDS = frozenset({"alarmStatus", "batInfo"})
+_SBS50_MODE_ONLY_FIELDS = frozenset({
+    "stationSN", "stationSn", "safeMode", "safeModeAim", "forceReason", "exitDelay",
+})
 
 KEYPAD_CODE_EVENT_TYPE = "xsense_keypad_code"
 SELF_TEST_EVENT_TYPE = "xsense_self_test"
@@ -171,6 +191,7 @@ class XSenseDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Initialize the XSense hub."""
         LOGGER.debug("XSenseDataUpdateCoordinator:__init__")
         self.entry = entry
+        self._local_only_devices = restore_local_devices(getattr(entry, "options", {}))
         self.xsense: AsyncXSense = None
         self._initialized: bool = False
         self._camera_initialized: bool = False
@@ -209,6 +230,204 @@ class XSenseDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             always_update=True,
         )
         self.mqtt_servers: dict[str, XSenseMQTT] = {}
+        self._pending_local_mqtt_reports: dict[str, Callable[[dict], None]] = {}
+        self._sbs0a_pending_settings: set[tuple[str, str]] = set()
+        self._pending_paired_schedules: set[tuple[str, str, str]] = set()
+
+    async def async_configure_local_mqtt(
+        self, station: Station, *, enabled: bool, host: str, port: int,
+        username: str, password: str,
+    ) -> None:
+        """Wait for the station's save report, not just the AWS write result."""
+        async with self._async_operation():
+            xsense = self.xsense
+            mqtt = self.mqtt_server(station.house.mqtt_server)
+            if xsense is None or mqtt is None or not mqtt.connected:
+                raise HomeAssistantError("SBS50 settings require a connected X-Sense cloud session")
+
+            topic = f"$aws/things/{station.shadow_name}{_LOCAL_MQTT_SETTINGS_REPORT}"
+            pending = self._pending_local_mqtt_reports
+            if topic in pending:
+                raise HomeAssistantError("An SBS50 MQTT settings change is already pending")
+            confirmed = asyncio.Event()
+            submitted = None
+            unsubscribe = None
+            expected = {
+                "haEnable": "1" if enabled else "0", "haIp": host,
+                "haMqttPort": str(port), "haUserName": username, "haPassword": password,
+            }
+
+            def on_report(report: dict) -> None:
+                if submitted is None or report.get("stationSN") != station.sn:
+                    return
+                timestamp = report.get("time")
+                if (
+                    isinstance(timestamp, str) and len(timestamp) == 14
+                    and timestamp.isdecimal() and timestamp < submitted
+                ):
+                    return
+                if any(str(report[key]) != value for key, value in expected.items() if key in report):
+                    return
+                if not expected.keys() <= report.keys() and not (
+                    timestamp == submitted and expected.keys() & report.keys()
+                ):
+                    return
+                confirmed.set()
+
+            @callback
+            def on_shadow(_message) -> None:
+                """The cloud dispatcher delivers raw shadow updates by topic."""
+
+            pending[topic] = on_report
+            try:
+                async with asyncio.timeout(_LOCAL_MQTT_CONFIRM_TIMEOUT):
+                    unsubscribe = await mqtt.async_subscribe(
+                        f"$aws/things/{station.shadow_name}/shadow/name/+/update",
+                        on_shadow, DEFAULT_SUBSCRIBE_QOS, encoding=DEFAULT_ENCODING,
+                    )
+                    if not mqtt.connected:
+                        raise HomeAssistantError("X-Sense cloud MQTT disconnected before saving settings")
+                    submitted = datetime.now(UTC).strftime("%Y%m%d%H%M%S")
+                    result = await xsense.configure_local_mqtt(
+                        station, enabled=enabled, host=host, port=port,
+                        username=username, password=password, request_time=submitted,
+                    )
+                    if isinstance(result, dict) and result.get("code"):
+                        raise HomeAssistantError("SBS50 rejected the broker configuration")
+                    await confirmed.wait()
+            except TimeoutError as err:
+                raise HomeAssistantError("SBS50 did not confirm the broker settings") from err
+            finally:
+                pending.pop(topic, None)
+                if unsubscribe is not None:
+                    unsubscribe()
+
+    async def async_set_paired_night_schedule(self, device, enabled, zone, schedule):
+        """Wait for the same house, station, child, and request confirmation."""
+        station = device.station
+        house = station.house
+        identity = (house.house_id, station.entity_id, device.entity_id)
+        mqtt = self.mqtt_server(house.mqtt_server)
+        if mqtt is None or not mqtt.connected:
+            raise HomeAssistantError("Paired night schedules require X-Sense MQTT")
+        if identity in self._pending_paired_schedules:
+            raise HomeAssistantError("A night schedule change is already pending")
+        self._pending_paired_schedules.add(identity)
+        reports = asyncio.Queue(maxsize=16)
+        submitted = False
+        unsubscribe = None
+
+        @callback
+        def on_report(message):
+            if not submitted or getattr(message, "retain", False):
+                return
+            try:
+                payload = json.loads(message.payload)
+                if not isinstance(payload, dict) or payload.get("eventType") != "nightMode":
+                    return
+                report = payload.get("eventData")
+                if isinstance(report, str):
+                    report = json.loads(report)
+            except (TypeError, ValueError):
+                return
+            if (
+                isinstance(report, dict)
+                and str(report.get("stationId")) == station.entity_id
+                and str(report.get("deviceId")) == device.entity_id
+                and isinstance(report.get("requestId"), str)
+            ):
+                if reports.full():
+                    reports.get_nowait()
+                reports.put_nowait(report["requestId"])
+
+        try:
+            async with asyncio.timeout(60):
+                unsubscribe = await mqtt.async_subscribe(
+                    f"@xsense/events/house/{house.house_id}", on_report,
+                    DEFAULT_SUBSCRIBE_QOS, encoding=DEFAULT_ENCODING,
+                )
+                submitted = True
+                request_id = await self.xsense.request_paired_night_schedule(
+                    device, enabled, zone, schedule
+                )
+                while await reports.get() != request_id:
+                    pass
+            device.set_data({"pairedNightMode": {**schedule, "isEnable": str(int(enabled))}})
+            self.async_update_listeners()
+        except TimeoutError as err:
+            raise HomeAssistantError("Detector did not confirm the night schedule") from err
+        finally:
+            self._pending_paired_schedules.discard(identity)
+            if unsubscribe is not None:
+                unsubscribe()
+
+    async def async_set_sbs0a_setting(self, station, key: str, value: int) -> None:
+        """Require both config acceptance and the hub's own reported value."""
+        allowed = {
+            "voiceVol": range(101),
+            "alarmVol": range(101),
+            "alarmTone": range(1, 4),
+            "ledBrt": (2, 4, 6, 8),
+            "idleLedOff": (0, 1),
+            "languageIndex": range(1, 5),
+        }
+        if station.type != "SBS0A" or not station.sn or value not in allowed.get(key, ()):
+            raise HomeAssistantError("Invalid SBS0A setting")
+        house = station.house
+        identity = (house.house_id, station.sn)
+        mqtt = self.mqtt_server(house.mqtt_server)
+        if mqtt is None or not mqtt.connected:
+            raise HomeAssistantError("SBS0A settings require a connected X-Sense MQTT session")
+        if identity in self._sbs0a_pending_settings:
+            raise HomeAssistantError("An SBS0A setting change is already pending")
+
+        self._sbs0a_pending_settings.add(identity)
+        reported_match = asyncio.Event()
+        publishing = False
+        wire_value = str(value)
+        topic = f"$aws/things/{station.shadow_name}/shadow/name/2nd_info_{station.sn}/update"
+        unsubscribe = None
+
+        @callback
+        def on_report(message) -> None:
+            if not publishing or getattr(message, "retain", False):
+                return
+            try:
+                payload = json.loads(message.payload)
+            except (ValueError, TypeError):
+                return
+            state = payload.get("state") if isinstance(payload, dict) else None
+            reported = state.get("reported") if isinstance(state, dict) else None
+            if not isinstance(reported, dict) or reported.get("stationSN") != station.sn:
+                return
+            if str(reported.get(key)) == wire_value:
+                reported_match.set()
+            else:
+                reported_match.clear()
+
+        try:
+            async with asyncio.timeout(60):
+                unsubscribe = await mqtt.async_subscribe(
+                    topic, on_report, DEFAULT_SUBSCRIBE_QOS, encoding=DEFAULT_ENCODING
+                )
+                publishing = True
+                await self.xsense.do_thing(
+                    station,
+                    f"2nd_cfg_{station.sn}",
+                    {"state": {"desired": {
+                        "shadow": "infoBase", "stationSN": station.sn, key: wire_value,
+                    }}},
+                )
+                while not reported_match.is_set():
+                    await reported_match.wait()
+            station.set_data({key: wire_value})
+            self.async_update_listeners()
+        except TimeoutError as err:
+            raise HomeAssistantError("SBS0A did not confirm the setting change") from err
+        finally:
+            self._sbs0a_pending_settings.discard(identity)
+            if unsubscribe is not None:
+                unsubscribe()
 
     def mqtt_server(self, host: str):
         """Get mqtt server instance for specific host."""
@@ -326,10 +545,9 @@ class XSenseDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Retire clients whose credential helper belongs to the old session."""
         tasks = self.__dict__.setdefault("_mqtt_retirement_tasks", {})
         for mqtt in self.mqtt_servers.values():
-            mqtt.on_data = None
             if id(mqtt) not in tasks:
                 tasks[id(mqtt)] = asyncio.create_task(
-                    mqtt.async_disconnect(disconnect_paho_client=True),
+                    self._async_retire_mqtt_client(mqtt),
                     name="X-Sense MQTT retirement",
                 )
         self.mqtt_servers.clear()
@@ -346,18 +564,88 @@ class XSenseDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if isinstance(result, BaseException):
                 LOGGER.warning("Could not disconnect XSense MQTT client: %s", result)
 
+    async def _async_retire_mqtt_client(self, mqtt: XSenseMQTT) -> None:
+        """Own both drain and disconnect before a retirement caller can be cancelled."""
+        drain = getattr(mqtt, "async_drain_messages", None)
+        if drain is not None:
+            await drain(stop_receiving=True)
+        mqtt.on_data = None
+        await mqtt.async_disconnect(disconnect_paho_client=True)
+
+    async def async_drain_mqtt_messages(self, *, stop_receiving: bool = False) -> None:
+        """Wait for in-flight and queued delivery without blocking the event loop."""
+        drained = set()
+        while pending := [mqtt for mqtt in self.mqtt_servers.values() if id(mqtt) not in drained]:
+            for mqtt in pending:
+                drain = getattr(mqtt, "async_drain_messages", None)
+                if drain is not None:
+                    await drain(stop_receiving=stop_receiving)
+                drained.add(id(mqtt))
+
     async def async_shutdown(self) -> None:
+        """Join one shutdown operation without letting a cancelled caller abandon it."""
+        shutdown = self.__dict__.get("_shutdown_task")
+        requesters = self.__dict__.setdefault("_shutdown_requesters", set())
+        if "_shutdown_requester_changed" not in self.__dict__:
+            self._shutdown_requester_changed = asyncio.Event()
+        if shutdown is None or not shutdown.done():
+            requesters.add(asyncio.current_task())
+            self._shutdown_requester_changed.set()
+        if shutdown is None:
+            shutdown = self._shutdown_task = asyncio.create_task(
+                self._async_shutdown_running(), name="X-Sense coordinator shutdown"
+            )
+            shutdown.add_done_callback(lambda _task: requesters.clear())
+        cancelled = False
+        while not shutdown.done():
+            try:
+                await asyncio.shield(shutdown)
+            except asyncio.CancelledError:
+                cancelled = True
+            except Exception:  # noqa: BLE001 - Retrieve the shutdown result below.
+                break
+        if cancelled:
+            if not shutdown.cancelled():
+                shutdown.exception()
+            raise asyncio.CancelledError
+        shutdown.result()
+
+    async def _async_shutdown_running(self) -> None:
         """Disconnect all MQTT clients owned by this coordinator."""
         if self._shutting_down:
             return
+        await self.async_drain_mqtt_messages(stop_receiving=True)
+        if self._shutting_down:
+            return
         self._shutting_down = True
+        if probe := getattr(self, "_mqtt_state_write_probe", None):
+            probe.close()
+            self._mqtt_state_write_probe = None
         await super().async_shutdown()
 
-        tasks = [task for task in self._operation_tasks if task is not asyncio.current_task()]
+        requesters = self.__dict__.get("_shutdown_requesters", ())
+        tasks = [
+            task for task in self._operation_tasks
+            if task is not asyncio.current_task() and task not in requesters
+        ]
         for task in tasks:
             task.cancel()
         if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
+            changed = self._shutdown_requester_changed
+            # A cancelled operation may join shutdown from its finally block.
+            # Stop joining that operation before it waits for this worker.
+            while True:
+                changed.clear()
+                pending = {task for task in tasks if not task.done() and task not in requesters}
+                if not pending:
+                    break
+                notification = asyncio.create_task(changed.wait())
+                try:
+                    await asyncio.wait((*pending, notification), return_when=asyncio.FIRST_COMPLETED)
+                finally:
+                    notification.cancel()
+                    await asyncio.gather(notification, return_exceptions=True)
+            await asyncio.gather(*(task for task in tasks if task.done()), return_exceptions=True)
 
         if self._deferred_refresh_unsub is not None:
             self._deferred_refresh_unsub()
@@ -476,6 +764,10 @@ class XSenseDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         xsense = AsyncXSense(
             async_get_clientsession(self.hass), language=self.hass.config.language
         )
+        for device in getattr(self, "_local_only_devices", {}).values():
+            xsense.cloud_excluded_children.setdefault(device.station.sn.casefold(), {})[
+                device.sn.casefold()
+            ] = device.entity_id
 
         try:
             await _async_init_and_login(xsense, email, password)
@@ -674,6 +966,8 @@ class XSenseDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         await self._async_refresh_station_state(s)
                     if include_state_update and s.type == "SBS50":
                         await self._update_safe_mode(s)
+                        if s.online is False:
+                            await self._async_reconcile_station_online(s)
                     devices.update(s.devices.items())
             if not include_state_update:
                 LOGGER.debug("X-Sense device state polling skipped during startup refresh")
@@ -706,7 +1000,18 @@ class XSenseDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except APIFailure as ex:
             raise UpdateFailed(f"XSense API Issue: {ex}") from ex
         else:
-            return {"stations": stations, "devices": devices}
+            if local_devices := getattr(self, "_local_only_devices", {}):
+                from .entity import _serial_identity
+
+                for device_id, local in local_devices.items():
+                    if device_id in devices and _serial_identity(devices[device_id]) != _serial_identity(local):
+                        # Keep both original IDs for registry identity and API calls.
+                        device_id = f"local-mqtt:{local_device_key(local)}"
+                    devices[device_id] = local
+            return {
+                "stations": stations,
+                "devices": devices,
+            }
 
     async def _update_cameras(self) -> bool:
         """Fetch camera metadata from the Android app IPC/ADDX APIs when present.
@@ -1187,6 +1492,21 @@ class XSenseDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             else:
                 active.pop(station.sn, None)
 
+    async def _async_reconcile_station_online(self, station) -> None:
+        """Recover a missed connect from the APK's server status query."""
+        presence = getattr(station, "_xsense_presence_revision", None)
+        try:
+            online = await self.xsense.get_station_online_status(station)
+        except (APIFailure, aiohttp.ClientError, TimeoutError, OSError):
+            LOGGER.debug("Could not reconcile X-Sense base-station online status")
+            return
+        if (
+            online is True
+            and station.online is False
+            and getattr(station, "_xsense_presence_revision", None) is presence
+        ):
+            station._set_online(True)
+
     async def _update_safe_mode(self, station) -> None:
         """Fetch safeMode from the 2nd_safemode AWS IoT shadow as a fallback."""
         active = self.active_intrusion_sensors
@@ -1237,6 +1557,88 @@ class XSenseDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return self.mqtt_servers[h.mqtt_server]
 
     def async_event_received(self, topic: str, data_str: bytes) -> None:
+        """Measure one delivery without changing its synchronous ordering."""
+        probe = getattr(self, "_mqtt_state_write_probe", None)
+        if LOGGER.isEnabledFor(logging.DEBUG) and not getattr(self, "_shutting_down", False):
+            if probe is None or not probe.is_running():
+                try:
+                    probe = self._mqtt_state_write_probe = StateWriteProbe()
+                except RuntimeError:
+                    probe = None
+        elif probe is not None:
+            probe.close()
+            self._mqtt_state_write_probe = probe = None
+        timing = CallbackTiming(state_write_probe=probe)
+        previous = getattr(self, "_mqtt_callback_timing", None)
+        self._mqtt_callback_timing = timing
+        started = perf_counter()
+        try:
+            self._async_process_mqtt_event(topic, data_str)
+        finally:
+            self._mqtt_callback_timing = previous
+            duration = perf_counter() - started
+            if timing.slowest_sensor_state_write is not None:
+                self._record_mqtt_sensor_write_details(timing, duration, started + duration)
+            slowest = getattr(self, "_mqtt_slowest_dispatch_work", None)
+            keep_slowest = slowest is None or duration > slowest["total_seconds"]
+            extrema = None
+            keep_fast = keep_slow = False
+            if timing.reported_child_count is not None:
+                extrema = self.__dict__.setdefault("_mqtt_rssi_child_dispatch_work", {})
+                fastest_child = extrema.get("fastest")
+                slowest_child = extrema.get("slowest")
+                keep_fast = fastest_child is None or duration < fastest_child["total_seconds"]
+                keep_slow = slowest_child is None or duration > slowest_child["total_seconds"]
+            log_sample = False
+            if duration >= 0.1 and LOGGER.isEnabledFor(logging.DEBUG):
+                now = perf_counter()
+                if now >= getattr(self, "_mqtt_next_work_log", 0.0):
+                    self._mqtt_next_work_log = now + 60.0
+                    log_sample = True
+            if keep_slowest or keep_fast or keep_slow or log_sample:
+                sample = timing.snapshot(duration)
+            if keep_slowest:
+                self._mqtt_slowest_dispatch_work = sample
+            if extrema is not None:
+                if keep_fast:
+                    extrema["fastest"] = sample
+                if keep_slow:
+                    extrema["slowest"] = sample
+            if log_sample:
+                LOGGER.debug("X-Sense slow MQTT dispatch work: %s", sample)
+
+    def _record_mqtt_sensor_write_details(
+        self, timing: CallbackTiming, dispatch_seconds: float, now: float
+    ) -> None:
+        slowest = timing.slowest_sensor_state_write
+        if slowest is None:
+            return
+        traced = timing.slowest_traced_sensor_state_write
+        for sample, attr in (
+            (slowest, "_mqtt_slowest_sensor_state_write"),
+            (traced, "_mqtt_slowest_traced_sensor_state_write"),
+        ):
+            if sample is None:
+                continue
+            sample["dispatch_seconds"] = round(dispatch_seconds, 6)
+            previous = getattr(self, attr, None)
+            if previous is None or sample["wall_seconds"] > previous["wall_seconds"]:
+                setattr(self, attr, sample)
+
+        if timing.state_write_probe is None or not LOGGER.isEnabledFor(logging.DEBUG):
+            return
+        previous_log = getattr(self, "_mqtt_logged_sensor_write", None)
+        if (
+            previous_log is None or now >= previous_log[0]
+            or slowest["wall_seconds"] >= 1.5 * previous_log[1]
+            or (traced is not None and not previous_log[2])
+        ):
+            self._mqtt_logged_sensor_write = (now + 60., slowest["wall_seconds"], traced is not None)
+            LOGGER.debug("X-Sense slow MQTT sensor state write: %s", slowest)
+            if traced is not None and traced is not slowest:
+                LOGGER.debug("X-Sense slow MQTT sensor state write with stack: %s", traced)
+
+    def _async_process_mqtt_event(self, topic: str, data_str: bytes) -> None:
         """Handle incoming data from MQTT.
 
         AWS IoT shadow updates are delivered on update plus accepted/documents
@@ -1248,6 +1650,22 @@ class XSenseDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             LOGGER.debug("Ignoring duplicate MQTT shadow topic: %s", topic)
             return
 
+        if topic.startswith("$aws/things/") and topic.endswith(
+            (_LOCAL_MQTT_SETTINGS_REPORT, _LOCAL_MQTT_LINK_REPORT)
+        ):
+            # These reports are not telemetry and may contain broker credentials.
+            handle = getattr(self, "_pending_local_mqtt_reports", {}).get(topic)
+            if handle is not None:
+                try:
+                    payload = json.loads(data_str)
+                except ValueError:
+                    return
+                state = payload.get("state") if isinstance(payload, dict) else None
+                reported = state.get("reported") if isinstance(state, dict) else None
+                if isinstance(reported, dict):
+                    handle(reported)
+            return
+
         try:
             data = json.loads(data_str.decode("utf8"))
         except (json.JSONDecodeError, UnicodeDecodeError) as ex:
@@ -1256,13 +1674,44 @@ class XSenseDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         if not isinstance(data, dict):
             return
+        state = data.get("state")
         station_data = _mqtt_reported_data(data)
         if (
+            not station_data
+            and topic.startswith("$aws/things/")
+            and "/shadow/name/" in topic
+            and topic.endswith("/update")
+            and isinstance(state, dict)
+        ):
+            # Command echoes and empty shadow reports contain no state to apply.
+            return
+        if (
+            topic.startswith("$aws/things/")
+            and topic.endswith("/shadow/name/2nd_mainpage/update")
+            and isinstance(state, dict)
+            and isinstance(state.get("reported"), dict)
+            and isinstance(station_data, dict)
+            and station_data.keys() <= _MAINPAGE_ROUTING_FIELDS
+            and not station_data.get("devs")
+        ):
+            return
+        if (
+            isinstance(station_data, dict)
+            and len(station_data) == 3
+            and "devs" in station_data
+            and ("stationSN" in station_data or "stationSn" in station_data)
+            and ("wifiRSSI" in station_data or "wifiRssi" in station_data)
+            and isinstance(children := station_data["devs"], (dict, list))
+            and (timing := getattr(self, "_mqtt_callback_timing", None)) is not None
+        ):
+            timing.reported_child_count = len(children)
+        intrusion_notice = (
             topic.startswith("@xsense/events/safealarm/")
             and isinstance(data.get("eventData"), (dict, str))
             and "state" not in data
             and isinstance(station_data, dict)
-        ):
+        )
+        if intrusion_notice:
             self._async_handle_intrusion_notice(topic, data, station_data)
 
         station_sn = None
@@ -1287,10 +1736,12 @@ class XSenseDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             station = self._get_station_by_id(station_sn)
         if station is None:
             station = _station_for_device_identifier(self, device_sn)
-        identifier_candidates: list[str] = []
-        if isinstance(station_data, dict):
-            identifier_candidates.extend(_mqtt_identifier_candidates(station_data))
-        identifier_candidates.extend(_mqtt_identifier_candidates(data))
+        identifier_candidates = []
+        debug_routing = LOGGER.isEnabledFor(logging.DEBUG)
+        if station is None or debug_routing:
+            identifier_candidates = _mqtt_identifier_candidates(
+                station_data if isinstance(station_data, dict) else None, data
+            )
         if station is None:
             for identifier in identifier_candidates:
                 station = self._get_station_by_id(identifier)
@@ -1310,26 +1761,64 @@ class XSenseDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 station = self._get_station_by_shadow_name(parts[2])
 
         if station is None:
-            LOGGER.debug(
-                "No X-Sense station found for MQTT event: %s",
-                _mqtt_event_debug_context(topic, data, station_data, identifier_candidates),
-            )
+            if debug_routing:
+                LOGGER.debug(
+                    "No X-Sense station found for MQTT event: %s",
+                    _mqtt_event_debug_context(topic, data, station_data, identifier_candidates),
+                )
             return
 
-        LOGGER.debug(
-            "X-Sense MQTT event routed: %s",
-            _mqtt_event_debug_context(topic, data, station_data, identifier_candidates),
-        )
+        if getattr(station, "cloud_excluded_children", None) and not intrusion_notice:
+            if isinstance(station_data, dict) and any(
+                station.cloud_excludes_child(identifier)
+                for identifier in (device_sn, station_data.get("deviceId"))
+            ):
+                return
+            shadow = topic.partition("/shadow/name/")[2].removesuffix("/update")
+            for prefix in ("2nd_info_", "2nd_cfg_"):
+                if shadow.startswith(prefix) and station.cloud_excludes_child(shadow[len(prefix):]):
+                    return
+
+        if debug_routing:
+            LOGGER.debug(
+                "X-Sense MQTT event routed: %s",
+                _mqtt_event_debug_context(topic, data, station_data, identifier_candidates),
+            )
 
         if _is_presence_topic(topic):
-            if event_type := data.get("eventType"):
-                station._set_online(event_type == "connected")
-                self.async_update_listeners()
+            event_type = data.get("eventType")
+            if event_type in ("connected", "disconnected"):
+                # The APK discards older presence notifications per client.
+                client_id = data.get("clientId")
+                timestamp = data.get("timestamp")
+                if isinstance(client_id, str) and client_id and type(timestamp) is int:
+                    timestamps = self.__dict__.setdefault("_mqtt_presence_timestamps", {})
+                    if timestamp < timestamps.get(client_id, timestamp):
+                        return
+                    timestamps[client_id] = timestamp
+                station._xsense_presence_revision = object()
+                online = event_type == "connected"
+                is_sbs50 = getattr(station, "type", None) == "SBS50"
+                unchanged = (
+                    is_sbs50
+                    and station.online is online
+                    and getattr(station, "_online_from_explicit_flag", False)
+                )
+                station._set_online(online)
+                # A new presence revision still invalidates an older in-flight poll.
+                if not unchanged:
+                    self._async_notify_mqtt_station(station)
             return
 
         if isinstance(station_data, list):
+            child_write_scope = _mqtt_child_write_scope(station, station_data)
             self.xsense.parse_get_state(station, station_data)
-            self.async_update_listeners()
+            previous_scope = getattr(self, "_mqtt_child_write_scope", None)
+            self._mqtt_child_write_scope = child_write_scope
+            try:
+                self._async_notify_mqtt_station(station)
+            finally:
+                self._mqtt_child_write_scope = previous_scope
             return
 
         mode_result = None
@@ -1347,7 +1836,14 @@ class XSenseDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     revisions[station.sn] = revisions.get(station.sn, 0) + 1
                     if station_data.get("safeMode") == "Disarmed":
                         self.active_intrusion_sensors.pop(station.sn, None)
-                self.async_update_listeners()
+                # The parser can also interpret top-level objects as keyed child data.
+                self._async_notify_mqtt_station(
+                    station,
+                    station_only=(
+                        station_data.keys() <= _SBS50_MODE_ONLY_FIELDS
+                        and not any(isinstance(value, dict) for value in station_data.values())
+                    ),
+                )
             finally:
                 del station._xsense_mode_result
                 self._alarm_mode_station = None
@@ -1367,34 +1863,37 @@ class XSenseDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if _is_self_test_topic(topic):
             _normalize_self_test_report(station_data)
             self_test_report = _self_test_report_payload(station_data)
-            self_test_device_sn = _mqtt_target_device_sn(self_test_report)
             _fire_self_test_event(
                 getattr(self, "hass", None),
                 topic=topic,
                 station=station,
                 report=self_test_report,
             )
-            LOGGER.debug(
-                "X-Sense self-test report normalized: %s",
-                _mqtt_event_debug_context(
-                    topic, data, station_data, identifier_candidates
+            if debug_routing:
+                self_test_device_sn = _mqtt_target_device_sn(self_test_report)
+                LOGGER.debug(
+                    "X-Sense self-test report normalized: %s",
+                    _mqtt_event_debug_context(
+                        topic, data, station_data, identifier_candidates
+                    )
+                    | {
+                        "has_last_self_test": self_test_report.get("lastSelfTest")
+                        not in (None, ""),
+                        "has_last_self_test_time": self_test_report.get("lastSelfTestTime")
+                        not in (None, ""),
+                        "target_is_station": self_test_device_sn in (None, "", station.sn),
+                        "target_device_present": self_test_device_sn not in (None, ""),
+                    },
                 )
-                | {
-                    "has_last_self_test": self_test_report.get("lastSelfTest")
-                    not in (None, ""),
-                    "has_last_self_test_time": self_test_report.get("lastSelfTestTime")
-                    not in (None, ""),
-                    "target_is_station": self_test_device_sn in (None, "", station.sn),
-                    "target_device_present": self_test_device_sn not in (None, ""),
-                },
-            )
 
         if _is_keypad_notice_topic(topic):
             _fire_keypad_code_events(self.hass, station_data)
 
-        children = station_data.pop("devs", {}) or {}
         target_device_sn = _mqtt_target_device_sn(station_data)
         target_device = None
+        refresh_parent_availability = False
+        skip_published_availability = None
+        availability_observations = None
         if target_device_sn and target_device_sn != station.sn:
             get_device_by_sn = getattr(station, "get_device_by_sn", None)
             if callable(get_device_by_sn):
@@ -1404,6 +1903,12 @@ class XSenseDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             and target_device_sn != station.sn
             and target_device
         ):
+            # This parser branch applies every field to this child, not the
+            # station. Use that same target for discovery and state writes.
+            station_data.pop("devs", None)
+            child_write_scope = _mqtt_child_write_scope(
+                station, {"devs": {target_device_sn: station_data}}
+            )
             self.xsense.parse_get_state(
                 station,
                 {
@@ -1413,11 +1918,88 @@ class XSenseDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 },
             )
         else:
+            stations = (getattr(self, "data", None) or {}).get("stations", {})
+            published = stations.get(getattr(station, "entity_id", None)) is station
+            if published and getattr(station, "type", None) == "SBS50":
+                reported_online = bool_state(station_data.get("online", station_data.get("onLine")))
+                refresh_parent_availability = reported_online is not None
+                explicit = getattr(station, "_online_from_explicit_flag", False)
+                if reported_online is True and station.online is True and explicit:
+                    skip_published_availability = True
+                elif refresh_parent_availability and (
+                    (reported_online is False) != (station.online is False and explicit)
+                ):
+                    # Keep writes for controls that recover, even if HA still
+                    # shows an available state from before the disconnect.
+                    skip_published_availability = False
+            child_write_scope = _mqtt_child_write_scope(
+                station, station_data, published=published,
+                allow_parent_availability=refresh_parent_availability,
+            )
+            children = station_data.pop("devs", {}) or {}
             if isinstance(children, (dict, list)):
                 station_data["devs"] = children
+            if (
+                refresh_parent_availability and child_write_scope is not None
+                and station_data.keys() <= _FLAT_AVAILABILITY_FIELDS
+                and isinstance(children, dict)
+                and all(
+                    isinstance(row, dict) and row.keys() <= _FLAT_AVAILABILITY_CHILD_FIELDS
+                    for row in children.values()
+                )
+            ):
+                availability_observations = (child_write_scope, station_data.keys())
             self.xsense.parse_get_state(station, station_data)
 
-        self.async_update_listeners()
+        previous_scope = getattr(self, "_mqtt_child_write_scope", None)
+        previous_rssi_station = getattr(self, "_mqtt_rssi_write_station", None)
+        previous_availability_scope = getattr(self, "_mqtt_parent_availability_scope", None)
+        previous_availability_dedup = getattr(self, "_mqtt_parent_availability_dedup", None)
+        previous_availability_observations = getattr(self, "_mqtt_availability_observations", None)
+        self._mqtt_child_write_scope = child_write_scope
+        self._mqtt_parent_availability_scope = child_write_scope if refresh_parent_availability else None
+        self._mqtt_availability_observations = availability_observations
+        self._mqtt_parent_availability_dedup = (
+            (child_write_scope, skip_published_availability)
+            if child_write_scope is not None and skip_published_availability is not None
+            else None
+        )
+        self._mqtt_rssi_write_station = (
+            station if child_write_scope is not None and (not child_write_scope or refresh_parent_availability) else None
+        )
+        try:
+            self._async_notify_mqtt_station(station)
+        finally:
+            self._mqtt_child_write_scope = previous_scope
+            self._mqtt_rssi_write_station = previous_rssi_station
+            self._mqtt_parent_availability_scope = previous_availability_scope
+            self._mqtt_parent_availability_dedup = previous_availability_dedup
+            self._mqtt_availability_observations = previous_availability_observations
+
+    def _async_notify_mqtt_station(self, station, *, station_only: bool = False) -> None:
+        """Notify listeners while limiting opted-in SBS50 writes to one station."""
+        previous = getattr(self, "_mqtt_write_station", None)
+        sbs50 = getattr(station, "type", None) == "SBS50"
+        self._mqtt_write_station = station if sbs50 else None
+        station_only = station_only and sbs50
+        if station_only:
+            previous_scope = getattr(self, "_mqtt_child_write_scope", None)
+            previous_station = getattr(self, "_mqtt_rssi_write_station", None)
+            self._mqtt_child_write_scope = frozenset()
+            self._mqtt_rssi_write_station = station
+        previous_validation = self.__dict__.get("_mqtt_discovery_validation")
+        self._mqtt_discovery_validation = MQTTDiscoveryValidation()
+        try:
+            self.async_update_listeners()
+        finally:
+            if previous_validation is None:
+                self.__dict__.pop("_mqtt_discovery_validation", None)
+            else:
+                self._mqtt_discovery_validation = previous_validation
+            self._mqtt_write_station = previous
+            if station_only:
+                self._mqtt_child_write_scope = previous_scope
+                self._mqtt_rssi_write_station = previous_station
 
     def _async_handle_intrusion_notice(self, topic: str, envelope: dict, report: dict) -> None:
         """Track SBS50 alarms and clears per sensor, independently of armed mode."""
@@ -1470,7 +2052,9 @@ class XSenseDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         else:
             active.pop(station.sn, None)
         if was_triggered != (station.sn in active):
-            self.async_update_listeners()
+            # Only the panel consumes the intrusion map. The child shadow
+            # update later in delivery still publishes its actual alarm state.
+            self._async_notify_mqtt_station(station, station_only=True)
         if alarm == "0":
             return
 
@@ -1573,6 +2157,65 @@ class XSenseDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 0,
                 False,
             )
+
+
+def _mqtt_child_write_scope(station, report, *, published=False, allow_parent_availability=False):
+    """Narrow child writes only for known children or station-only network data."""
+    from .entity import _serial_identity
+
+    if is_camera_entity(station):
+        return None
+    if isinstance(report, dict):
+        children = report.get("devs", ())
+        if not isinstance(children, (dict, list)) and "devs" in report:
+            return None
+        fields = report
+        for key, value in report.items():
+            if key != "devs" and isinstance(value, dict):
+                # Only the alternate top-level child layout needs a mutable copy.
+                fields = report.copy()
+                fields.pop("devs", None)
+                children = _merge_top_level_child_state(station, fields, children)
+                break
+        # Network diagnostics do not alter child state, unlike online flags
+        # and parent alarm context.
+        for key in fields:
+            if key == "devs" or key in _SCOPED_STATION_FIELDS:
+                continue
+            if allow_parent_availability and key in ("online", "onLine"):
+                continue
+            # Only compare against the station already visible to listeners.
+            if (
+                key == "safeMode" and published and getattr(station, "type", None) == "SBS50"
+                and (mode := fields[key]) and mode == station.safe_mode
+            ):
+                continue
+            return None
+        if not children and (allow_parent_availability or not _STATION_NETWORK_FIELDS.isdisjoint(fields)):
+            return frozenset()
+    elif isinstance(report, list):
+        children = report
+    else:
+        return None
+    if not children or (isinstance(children, list) and any(not isinstance(row, dict) for row in children)):
+        return None
+    identities = set()
+    for key, state in _child_state_items(children):
+        if not isinstance(state, dict):
+            return None
+        child = _state_child_device(station, key, state)
+        if child is None and getattr(station, "cloud_excluded_children", None) and any(
+            station.cloud_excludes_child(identifier)
+            for identifier in (*_child_state_identifiers(key, state), state.get("deviceId"))
+        ):
+            continue
+        if child is None or is_camera_entity(child):
+            return None
+        identity = _serial_identity(child)
+        if identity is None:
+            return None
+        identities.add(identity)
+    return frozenset(identities)
 
 
 def _apply_safe_mode(station, safe_mode: str) -> None:

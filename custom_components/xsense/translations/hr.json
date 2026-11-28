@@ -63,7 +63,8 @@
         },
         "menu_options": {
           "recordings": "Snimke",
-          "local_mqtt": "Lokalni MQTT (SBS50)"
+          "local_mqtt": "Lokalni MQTT (SBS50)",
+          "local_mqtt_device": "Veza uređaja"
         }
       },
       "confirm_recording_media_storage_path": {
@@ -74,7 +75,6 @@
         "description": "Lokalni MQTT: SBS50 → Home Assistant MQTT.",
         "data": {
           "station": "Bazna stanica",
-          "enabled": "Omogući lokalni MQTT",
           "host": "IPv4 adresa posrednika",
           "port": "Port posrednika",
           "username": "Korisničko ime",
@@ -84,6 +84,15 @@
       "local_mqtt_done": {
         "title": "Lokalni MQTT",
         "description": "Postavke su poslane; provjerite vezu u aplikaciji X-Sense."
+      },
+      "local_mqtt_device": {
+        "title": "Odaberite detektor",
+        "data": {"device": "Uređaj"}
+      },
+      "local_mqtt_transport": {
+        "title": "Veza uređaja",
+        "description": "Upravljanje ovim detektorom putem oblaka neće biti dostupno. Ostali uređaji ostaju nepromijenjeni.",
+        "data": {"local_only": "Koristi samo lokalni MQTT"}
       }
     },
     "error": {
@@ -105,6 +114,9 @@
       },
       "activate": {
         "name": "Aktiviran"
+      },
+      "low_co_warning": {
+        "name": "Upozorenje na nisku koncentraciju ugljikova monoksida"
       },
       "alarm_status": {
         "name": "Status alarma"
@@ -189,6 +201,12 @@
       }
     },
     "button": {
+      "gas_drill": {
+        "name": "Vje\u017eba alarma za plin"
+      },
+      "co_drill": {
+        "name": "Vje\u017eba alarma za ugljikov monoksid"
+      },
       "fire_drill": {
         "name": "Bušilica za alarm"
       },
@@ -615,6 +633,9 @@
       }
     },
     "switch": {
+      "xcg_night_mode": {
+        "name": "No\u0107ni na\u010din rada"
+      },
       "led_light": {
         "name": "LED pokazivač"
       },
@@ -879,6 +900,24 @@
     }
   },
   "services": {
+    "set_night_schedule": {
+      "name": "No\u0107ni na\u010din rada",
+      "description": "No\u0107ni na\u010din rada: Omogu\u0107eno stanje; Vrijeme po\u010detka (HH:MM ili HHMM); Vrijeme zavr\u0161etka (HH:MM ili HHMM); Dani u tjednu (1 = nedjelja, 7 = subota).",
+      "fields": {
+        "enabled": {
+          "name": "Omogu\u0107eno stanje"
+        },
+        "start_time": {
+          "name": "Vrijeme po\u010detka (HH:MM ili HHMM)"
+        },
+        "end_time": {
+          "name": "Vrijeme zavr\u0161etka (HH:MM ili HHMM)"
+        },
+        "days": {
+          "name": "Dani u tjednu (1 = nedjelja, 7 = subota)"
+        }
+      }
+    },
     "force_arm": {
       "name": "Prisilno uključi zaštitu",
       "description": "Potvrdite zahtjev na čekanju za uključivanje zaštite u načinu Kod kuće ili Odsutan koji blokiraju otvoreni senzori. Otvoreni senzori se zaobilaze.",

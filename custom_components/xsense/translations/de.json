@@ -1,5 +1,23 @@
 {
   "services": {
+    "set_night_schedule": {
+      "name": "Nachtmodus",
+      "description": "Nachtmodus: Aktivierungszustand; Startzeit (HH:MM oder HHMM); Endzeit (HH:MM oder HHMM); Wochentage (1 = Sonntag, 7 = Samstag).",
+      "fields": {
+        "enabled": {
+          "name": "Aktivierungszustand"
+        },
+        "start_time": {
+          "name": "Startzeit (HH:MM oder HHMM)"
+        },
+        "end_time": {
+          "name": "Endzeit (HH:MM oder HHMM)"
+        },
+        "days": {
+          "name": "Wochentage (1 = Sonntag, 7 = Samstag)"
+        }
+      }
+    },
     "force_arm": {
       "name": "Scharfschalten bestätigen",
       "description": "Eine durch offene Sensoren blockierte Scharfschaltung für Zuhause oder Abwesend bestätigen. Offene Sensoren werden umgangen.",
@@ -365,7 +383,8 @@
         },
         "menu_options": {
           "recordings": "Aufnahmen",
-          "local_mqtt": "Lokales MQTT (SBS50)"
+          "local_mqtt": "Lokales MQTT (SBS50)",
+          "local_mqtt_device": "Geräteverbindung"
         }
       },
       "confirm_recording_media_storage_path": {
@@ -376,7 +395,6 @@
         "description": "Lokales MQTT: SBS50 → Home Assistant MQTT.",
         "data": {
           "station": "Basisstation",
-          "enabled": "Lokales MQTT aktivieren",
           "host": "IPv4-Adresse des Brokers",
           "port": "Broker-Port",
           "username": "Benutzername",
@@ -386,6 +404,15 @@
       "local_mqtt_done": {
         "title": "Lokales MQTT",
         "description": "Einstellungen gesendet; Verbindung in der X-Sense-App prüfen."
+      },
+      "local_mqtt_device": {
+        "title": "Melder auswählen",
+        "data": {"device": "Gerät"}
+      },
+      "local_mqtt_transport": {
+        "title": "Geräteverbindung",
+        "description": "Cloud-Steuerungen sind für diesen Melder nicht verfügbar. Andere Geräte bleiben unverändert.",
+        "data": {"local_only": "Nur lokales MQTT verwenden"}
       }
     },
     "error": {
@@ -407,6 +434,9 @@
       },
       "activate": {
         "name": "Aktiviert"
+      },
+      "low_co_warning": {
+        "name": "Warnung bei niedriger Kohlenmonoxidkonzentration"
       },
       "alarm_status": {
         "name": "Alarmstatus"
@@ -491,6 +521,12 @@
       }
     },
     "button": {
+      "gas_drill": {
+        "name": "Gasalarm\u00fcbung"
+      },
+      "co_drill": {
+        "name": "Kohlenmonoxid-Alarm\u00fcbung"
+      },
       "fire_drill": {
         "name": "Alarmübung"
       },
@@ -917,6 +953,9 @@
       }
     },
     "switch": {
+      "xcg_night_mode": {
+        "name": "Nachtmodus"
+      },
       "led_light": {
         "name": "LED-Anzeige"
       },

@@ -63,7 +63,8 @@
         },
         "menu_options": {
           "recordings": "Optagelser",
-          "local_mqtt": "Lokal MQTT (SBS50)"
+          "local_mqtt": "Lokal MQTT (SBS50)",
+          "local_mqtt_device": "Enhedsforbindelse"
         }
       },
       "confirm_recording_media_storage_path": {
@@ -74,7 +75,6 @@
         "description": "Lokal MQTT: SBS50 → Home Assistant MQTT.",
         "data": {
           "station": "Basestation",
-          "enabled": "Aktivér lokal MQTT",
           "host": "Brokerens IPv4-adresse",
           "port": "Brokerport",
           "username": "Brugernavn",
@@ -84,6 +84,15 @@
       "local_mqtt_done": {
         "title": "Lokal MQTT",
         "description": "Indstillinger sendt; kontrollér forbindelsen i X-Sense-appen."
+      },
+      "local_mqtt_device": {
+        "title": "Vælg en detektor",
+        "data": {"device": "Enhed"}
+      },
+      "local_mqtt_transport": {
+        "title": "Enhedsforbindelse",
+        "description": "Cloudstyring bliver utilgængelig for denne detektor. Andre enheder påvirkes ikke.",
+        "data": {"local_only": "Brug kun lokal MQTT"}
       }
     },
     "error": {
@@ -105,6 +114,9 @@
       },
       "activate": {
         "name": "Aktiveret"
+      },
+      "low_co_warning": {
+        "name": "Advarsel om lav kuliltekoncentration"
       },
       "alarm_status": {
         "name": "Alarmstatus"
@@ -189,6 +201,12 @@
       }
     },
     "button": {
+      "gas_drill": {
+        "name": "Gasalarms\u00f8velse"
+      },
+      "co_drill": {
+        "name": "Kuliltealarms\u00f8velse"
+      },
       "fire_drill": {
         "name": "Alarmøvelse"
       },
@@ -615,6 +633,9 @@
       }
     },
     "switch": {
+      "xcg_night_mode": {
+        "name": "Nattilstand"
+      },
       "led_light": {
         "name": "LED-indikator"
       },
@@ -879,6 +900,24 @@
     }
   },
   "services": {
+    "set_night_schedule": {
+      "name": "Nattilstand",
+      "description": "Nattilstand: Aktiveringstilstand; Starttidspunkt (HH:MM eller HHMM); Sluttidspunkt (HH:MM eller HHMM); Ugedage (1 = s\u00f8ndag, 7 = l\u00f8rdag).",
+      "fields": {
+        "enabled": {
+          "name": "Aktiveringstilstand"
+        },
+        "start_time": {
+          "name": "Starttidspunkt (HH:MM eller HHMM)"
+        },
+        "end_time": {
+          "name": "Sluttidspunkt (HH:MM eller HHMM)"
+        },
+        "days": {
+          "name": "Ugedage (1 = s\u00f8ndag, 7 = l\u00f8rdag)"
+        }
+      }
+    },
     "force_arm": {
       "fields": {
         "mode": {

@@ -16,7 +16,6 @@ from .const import DOMAIN, LOGGER
 from .coordinator import XSenseDataUpdateCoordinator
 from .entity import (
     XSenseEntity,
-    coordinator_devices,
     coordinator_stations,
     device_station_id,
     setup_dynamic_entities,
@@ -110,6 +109,22 @@ BUTTONS: tuple[XSenseButtonEntityDescription, ...] = (
         available_fn=camera_is_sleeping,
         press_fn=wake_camera,
     ),
+    XSenseButtonEntityDescription(
+        key="gas_drill",
+        translation_key="gas_drill",
+        icon="mdi:gas-cylinder",
+        entity_category=EntityCategory.CONFIG,
+        exists_fn=lambda entity, xsense: xsense.has_action(entity, "gas_drill"),
+        press_fn=partial(run_action, action="gas_drill"),
+    ),
+    XSenseButtonEntityDescription(
+        key="co_drill",
+        translation_key="co_drill",
+        icon="mdi:molecule-co",
+        entity_category=EntityCategory.CONFIG,
+        exists_fn=lambda entity, xsense: xsense.has_action(entity, "co_drill"),
+        press_fn=partial(run_action, action="co_drill"),
+    ),
 )
 
 
@@ -121,21 +136,21 @@ async def async_setup_entry(
     """Set up the xsense button entry."""
     coordinator: XSenseDataUpdateCoordinator = hass.data[DOMAIN][entry.entry_id]
 
-    def _entities() -> list[Device]:
+    def _entities(should_add, discovery_devices) -> list[Device]:
         devices: list[Device] = []
         for station in coordinator_stations(coordinator).values():
             devices.extend(
                 XSenseButtonEntity(coordinator, station, description)
                 for description in BUTTONS
-                if description.exists_fn(station, coordinator.xsense)
+                if should_add(station, description.key, description.exists_fn, coordinator.xsense)
             )
-        for dev in coordinator_devices(coordinator).values():
+        for dev in discovery_devices.values():
             devices.extend(
                 XSenseButtonEntity(
                     coordinator, dev, description, station_id=device_station_id(dev)
                 )
                 for description in BUTTONS
-                if description.exists_fn(dev, coordinator.xsense)
+                if should_add(dev, description.key, description.exists_fn, coordinator.xsense)
             )
         return devices
 
@@ -145,6 +160,7 @@ async def async_setup_entry(
 class XSenseButtonEntity(XSenseEntity, ButtonEntity):
     """Buttons for xsense."""
 
+    _mqtt_child_state_only = True
     entity_description: XSenseButtonEntityDescription
 
     def __init__(

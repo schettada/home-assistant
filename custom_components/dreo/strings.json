@@ -55,6 +55,13 @@
       },
       "main_power": {
         "name": "Main Power"
+      },
+      "heater_fault": {
+        "name": "Problem",
+        "state": {
+          "off": "OK",
+          "on": "Fault"
+        }
       }
     },
     "fan": {
@@ -239,6 +246,14 @@
           "yes": "Yes",
           "no": "No"
         }
+      },
+      "heater_fault": {
+        "name": "Fault",
+        "state": {
+          "ok": "OK",
+          "tip_over": "Tip-over (P4)",
+          "other": "Other fault"
+        }
       }
     },
     "number": {
@@ -327,6 +342,21 @@
           "off": "Off",
           "on": "On",
           "auto": "Auto"
+        }
+      },
+      "horizontal_oscillation_angle": {
+        "name": "Horizontal Oscillation Angle",
+        "state": {
+          "30": "30°",
+          "60": "60°",
+          "90": "90°"
+        }
+      },
+      "vertical_oscillation_angle": {
+        "name": "Vertical Oscillation Angle",
+        "state": {
+          "30": "30°",
+          "60": "60°"
         }
       }
     }

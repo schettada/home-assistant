@@ -55,6 +55,13 @@
       },
       "main_power": {
         "name": "Hoofdvoeding"
+      },
+      "heater_fault": {
+        "name": "Probleem",
+        "state": {
+          "off": "OK",
+          "on": "Storing"
+        }
       }
     },
     "fan": {
@@ -228,6 +235,14 @@
           "yes": "Ja",
           "no": "Nee"
         }
+      },
+      "heater_fault": {
+        "name": "Storing",
+        "state": {
+          "ok": "OK",
+          "tip_over": "Omgevallen (P4)",
+          "other": "Andere storing"
+        }
       }
     },
     "number": {
@@ -316,6 +331,21 @@
           "off": "Uit",
           "on": "Aan",
           "auto": "Automatisch"
+        }
+      },
+      "horizontal_oscillation_angle": {
+        "name": "Horizontale zwenkhoek",
+        "state": {
+          "30": "30°",
+          "60": "60°",
+          "90": "90°"
+        }
+      },
+      "vertical_oscillation_angle": {
+        "name": "Verticale zwenkhoek",
+        "state": {
+          "30": "30°",
+          "60": "60°"
         }
       }
     },

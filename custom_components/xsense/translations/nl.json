@@ -63,7 +63,8 @@
         },
         "menu_options": {
           "recordings": "Opnamen",
-          "local_mqtt": "Lokale MQTT (SBS50)"
+          "local_mqtt": "Lokale MQTT (SBS50)",
+          "local_mqtt_device": "Apparaatverbinding"
         }
       },
       "confirm_recording_media_storage_path": {
@@ -74,7 +75,6 @@
         "description": "Lokale MQTT: SBS50 → Home Assistant MQTT.",
         "data": {
           "station": "Basisstation",
-          "enabled": "Lokale MQTT inschakelen",
           "host": "IPv4-adres van de broker",
           "port": "Brokerpoort",
           "username": "Gebruikersnaam",
@@ -84,6 +84,15 @@
       "local_mqtt_done": {
         "title": "Lokale MQTT",
         "description": "Instellingen verzonden; controleer de verbinding in de X-Sense-app."
+      },
+      "local_mqtt_device": {
+        "title": "Selecteer een melder",
+        "data": {"device": "Apparaat"}
+      },
+      "local_mqtt_transport": {
+        "title": "Apparaatverbinding",
+        "description": "Cloudbediening is niet beschikbaar voor deze melder. Andere apparaten blijven ongewijzigd.",
+        "data": {"local_only": "Alleen lokale MQTT gebruiken"}
       }
     },
     "error": {
@@ -105,6 +114,9 @@
       },
       "activate": {
         "name": "Geactiveerd"
+      },
+      "low_co_warning": {
+        "name": "Waarschuwing voor lage koolmonoxideconcentratie"
       },
       "alarm_status": {
         "name": "Alarmstatus"
@@ -189,6 +201,12 @@
       }
     },
     "button": {
+      "gas_drill": {
+        "name": "Gasalarmoefening"
+      },
+      "co_drill": {
+        "name": "Koolmonoxidealarmoefening"
+      },
       "fire_drill": {
         "name": "Alarmboor"
       },
@@ -615,6 +633,9 @@
       }
     },
     "switch": {
+      "xcg_night_mode": {
+        "name": "Nachtmodus"
+      },
       "led_light": {
         "name": "LED-indicator"
       },
@@ -879,6 +900,24 @@
     }
   },
   "services": {
+    "set_night_schedule": {
+      "name": "Nachtmodus",
+      "description": "Nachtmodus: Ingeschakelde status; Begintijd (HH:MM of HHMM); Eindtijd (HH:MM of HHMM); Weekdagen (1 = zondag, 7 = zaterdag).",
+      "fields": {
+        "enabled": {
+          "name": "Ingeschakelde status"
+        },
+        "start_time": {
+          "name": "Begintijd (HH:MM of HHMM)"
+        },
+        "end_time": {
+          "name": "Eindtijd (HH:MM of HHMM)"
+        },
+        "days": {
+          "name": "Weekdagen (1 = zondag, 7 = zaterdag)"
+        }
+      }
+    },
     "force_arm": {
       "fields": {
         "mode": {

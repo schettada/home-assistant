@@ -63,7 +63,8 @@
         },
         "menu_options": {
           "recordings": "ৰেকৰ্ডিং",
-          "local_mqtt": "স্থানীয় MQTT (SBS50)"
+          "local_mqtt": "স্থানীয় MQTT (SBS50)",
+          "local_mqtt_device": "ডিভাইচৰ সংযোগ"
         }
       },
       "confirm_recording_media_storage_path": {
@@ -74,7 +75,6 @@
         "description": "স্থানীয় MQTT: SBS50 → Home Assistant MQTT.",
         "data": {
           "station": "বেচ ষ্টেচন",
-          "enabled": "স্থানীয় MQTT সক্ৰিয় কৰক",
           "host": "ব্ৰ’কাৰৰ IPv4 ঠিকনা",
           "port": "ব্ৰ’কাৰৰ প’ৰ্ট",
           "username": "ব্যৱহাৰকাৰীৰ নাম",
@@ -84,6 +84,15 @@
       "local_mqtt_done": {
         "title": "স্থানীয় MQTT",
         "description": "ছেটিংছ পঠোৱা হৈছে; X-Sense এপত সংযোগ পৰীক্ষা কৰক।"
+      },
+      "local_mqtt_device": {
+        "title": "ডিটেক্টৰ বাছক",
+        "data": {"device": "ডিভাইচ"}
+      },
+      "local_mqtt_transport": {
+        "title": "ডিভাইচৰ সংযোগ",
+        "description": "এই ডিটেক্টৰৰ ক্লাউড নিয়ন্ত্ৰণ উপলব্ধ নহ’ব। আন ডিভাইচত কোনো পৰিৱৰ্তন নহ’ব।",
+        "data": {"local_only": "কেৱল স্থানীয় MQTT ব্যৱহাৰ কৰক"}
       }
     },
     "error": {
@@ -105,6 +114,9 @@
       },
       "activate": {
         "name": "সক্ৰিয় কৰা হৈছে"
+      },
+      "low_co_warning": {
+        "name": "\u0995\u09ae \u0995\u09be\u09f0\u09cd\u09ac\u09a8 \u09ae\u09a8\u09cb\u0995\u09cd\u09b8\u09be\u0987\u09a1\u09f0 \u09b8\u09a4\u09f0\u09cd\u0995\u09ac\u09be\u09a3\u09c0"
       },
       "alarm_status": {
         "name": "এলাৰ্মৰ অৱস্থা"
@@ -189,6 +201,12 @@
       }
     },
     "button": {
+      "gas_drill": {
+        "name": "\u0997\u09c7\u099b \u098f\u09b2\u09be\u09f0\u09cd\u09ae\u09f0 \u0985\u09a8\u09c1\u09b6\u09c0\u09b2\u09a8"
+      },
+      "co_drill": {
+        "name": "\u0995\u09be\u09f0\u09cd\u09ac\u09a8 \u09ae\u09a8\u09cb\u0995\u09cd\u09b8\u09be\u0987\u09a1 \u098f\u09b2\u09be\u09f0\u09cd\u09ae\u09f0 \u0985\u09a8\u09c1\u09b6\u09c0\u09b2\u09a8"
+      },
       "fire_drill": {
         "name": "এলাৰ্ম ড্ৰিল"
       },
@@ -615,6 +633,9 @@
       }
     },
     "switch": {
+      "xcg_night_mode": {
+        "name": "\u09f0\u09be\u09a4\u09bf\u09f0 \u09ae\u09cb\u09a1"
+      },
       "led_light": {
         "name": "LED সূচক"
       },
@@ -879,6 +900,24 @@
     }
   },
   "services": {
+    "set_night_schedule": {
+      "name": "\u09f0\u09be\u09a4\u09bf\u09f0 \u09ae\u09cb\u09a1",
+      "description": "\u09f0\u09be\u09a4\u09bf\u09f0 \u09ae\u09cb\u09a1: \u09b8\u0995\u09cd\u09f0\u09bf\u09af\u09bc \u0985\u09f1\u09b8\u09cd\u09a5\u09be; \u0986\u09f0\u09ae\u09cd\u09ad\u09a3\u09bf\u09f0 \u09b8\u09ae\u09af\u09bc (HH:MM \u09ac\u09be HHMM); \u09b8\u09ae\u09be\u09aa\u09cd\u09a4\u09bf\u09f0 \u09b8\u09ae\u09af\u09bc (HH:MM \u09ac\u09be HHMM); \u09b8\u09aa\u09cd\u09a4\u09be\u09b9\u09f0 \u09a6\u09bf\u09a8 (1 = \u09a6\u09c7\u0993\u09ac\u09be\u09f0, 7 = \u09b6\u09a8\u09bf\u09ac\u09be\u09f0).",
+      "fields": {
+        "enabled": {
+          "name": "\u09b8\u0995\u09cd\u09f0\u09bf\u09af\u09bc \u0985\u09f1\u09b8\u09cd\u09a5\u09be"
+        },
+        "start_time": {
+          "name": "\u0986\u09f0\u09ae\u09cd\u09ad\u09a3\u09bf\u09f0 \u09b8\u09ae\u09af\u09bc (HH:MM \u09ac\u09be HHMM)"
+        },
+        "end_time": {
+          "name": "\u09b8\u09ae\u09be\u09aa\u09cd\u09a4\u09bf\u09f0 \u09b8\u09ae\u09af\u09bc (HH:MM \u09ac\u09be HHMM)"
+        },
+        "days": {
+          "name": "\u09b8\u09aa\u09cd\u09a4\u09be\u09b9\u09f0 \u09a6\u09bf\u09a8 (1 = \u09a6\u09c7\u0993\u09ac\u09be\u09f0, 7 = \u09b6\u09a8\u09bf\u09ac\u09be\u09f0)"
+        }
+      }
+    },
     "force_arm": {
       "fields": {
         "mode": {

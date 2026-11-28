@@ -11,6 +11,7 @@ import math
 
 from .haimports import *  # pylint: disable=W0401,W0614
 from .dreobasedevice import DreoBaseDeviceHA
+from .climatecompat import NativeClimateTemperatureCompat
 from .pydreo import (
     PyDreoHeater,
     ECOLEVEL_RANGE,
@@ -24,6 +25,8 @@ from .pydreo.constant import (
     HEATER_OSCMODE_SWING_MAP,
     HEATER_SWING_OSCMODE_MAP,
     HEATER_HOSC_SWING_ANGLES,
+    HEATER_AXIS_OSCMODE_SWING_MAP,
+    HEATER_AXIS_SWING_OSCMODE_MAP,
 )
 
 from .const import (
@@ -76,14 +79,14 @@ PRESET_TO_FAN_MODE = {v: k for k, v in FAN_MODE_TO_PRESET.items()}
 
 
 # Implementation of the heater
-class DreoHeaterHA(DreoBaseDeviceHA, ClimateEntity):
+class DreoHeaterHA(DreoBaseDeviceHA, NativeClimateTemperatureCompat, ClimateEntity):
     """Representation of a Dreo heater as a climate entity."""
 
     # Heaters take whole °F targets. Halves keep a converted °C target readable (69°F shows as 20.5°C).
     _attr_precision = PRECISION_HALVES
-    _attr_temperature_unit = UnitOfTemperature.FAHRENHEIT
-    _attr_target_temperature = None
-    _attr_current_temperature = None
+    _attr_native_temperature_unit = UnitOfTemperature.FAHRENHEIT
+    _attr_native_target_temperature = None
+    _attr_native_current_temperature = None
     _attr_has_entity_name = True
     _attr_hvac_mode = HVACMode.OFF
     _attr_hvac_modes = None
@@ -107,8 +110,8 @@ class DreoHeaterHA(DreoBaseDeviceHA, ClimateEntity):
         del self._attr_name
         self._attr_translation_key = "heater"
         self._attr_unique_id = f"{super().unique_id}-{self.device.device_id}"
-        self._attr_target_temperature = self.device.ecolevel
-        self._attr_current_temperature = self.device.temperature
+        self._attr_native_target_temperature = self.device.ecolevel
+        self._attr_native_current_temperature = self.device.temperature
         self._attr_swing_mode = self.device.device_definition.swing_modes[0] if self.device.device_definition.swing_modes else None
         self._attr_swing_modes = self.device.device_definition.swing_modes
 
@@ -145,8 +148,8 @@ class DreoHeaterHA(DreoBaseDeviceHA, ClimateEntity):
             self._attr_translation_key,
             self._attr_unique_id,
             self._attr_hvac_mode,
-            self._attr_target_temperature,
-            self._attr_current_temperature,
+            self._attr_native_target_temperature,
+            self._attr_native_current_temperature,
             self._attr_swing_mode,
             self._attr_swing_modes,
         )
@@ -318,7 +321,7 @@ class DreoHeaterHA(DreoBaseDeviceHA, ClimateEntity):
 
     ### Implementation of climate methods
     @property
-    def current_temperature(self) -> int:
+    def native_current_temperature(self) -> int:
         return self.device.temperature
 
     def set_temperature(self, **kwargs: Any) -> None:
@@ -331,7 +334,7 @@ class DreoHeaterHA(DreoBaseDeviceHA, ClimateEntity):
             self.schedule_update_ha_state()
 
     @property
-    def target_temperature(self) -> float | None:
+    def native_target_temperature(self) -> float | None:
         """Return the target temperature.
 
         Returns the ecolevel (target temperature) if the device supports it,
@@ -426,7 +429,10 @@ class DreoHeaterHA(DreoBaseDeviceHA, ClimateEntity):
 
     @property
     def swing_mode(self) -> str | None:
-        if self.device.is_feature_supported("horizontally_oscillating"):
+        if self.device.device_definition.axis_oscillation:
+            # Separate horizontal/vertical axes: oscmode is a bitmask of the oscillating axes.
+            self._attr_swing_mode = HEATER_AXIS_OSCMODE_SWING_MAP.get(self.device.oscmode, SWING_OFF)
+        elif self.device.is_feature_supported("horizontally_oscillating"):
             # Tower fan/heater combos oscillate over a "left,right" range; report the nearest symmetric preset.
             if self.device.horizontally_oscillating is True and self.device.horizontal_osc_angle_left is not None:
                 width = self.device.horizontal_osc_angle_right - self.device.horizontal_osc_angle_left
@@ -447,7 +453,14 @@ class DreoHeaterHA(DreoBaseDeviceHA, ClimateEntity):
     def set_swing_mode(self, swing_mode: str) -> None:
         """Set new target swing operation."""
         _LOGGER.debug("DreoHeaterHA:set_swing_mode(%s) -> %s", self.device.name, swing_mode)
-        if self.device.is_feature_supported("horizontally_oscillating"):
+        if self.device.device_definition.axis_oscillation:
+            # Separate horizontal/vertical axes: off, horizontal, vertical or both. The arcs are set with
+            # the oscillation angle selects.
+            if swing_mode not in HEATER_AXIS_SWING_OSCMODE_MAP:
+                _LOGGER.error("set_swing_mode: set_swing_mode(%s) invalid swing mode: %s", self.device.name, swing_mode)
+                return
+            self.device.oscmode = HEATER_AXIS_SWING_OSCMODE_MAP[swing_mode]
+        elif self.device.is_feature_supported("horizontally_oscillating"):
             # Tower fan/heater combos: a preset angle sets a symmetric range and turns oscillation on.
             if swing_mode in HEATER_HOSC_SWING_ANGLES:
                 half_angle = HEATER_HOSC_SWING_ANGLES[swing_mode]

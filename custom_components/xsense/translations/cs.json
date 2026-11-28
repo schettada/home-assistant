@@ -63,7 +63,8 @@
         },
         "menu_options": {
           "recordings": "Nahrávky",
-          "local_mqtt": "Místní MQTT (SBS50)"
+          "local_mqtt": "Místní MQTT (SBS50)",
+          "local_mqtt_device": "Připojení zařízení"
         }
       },
       "confirm_recording_media_storage_path": {
@@ -74,7 +75,6 @@
         "description": "Místní MQTT: SBS50 → Home Assistant MQTT.",
         "data": {
           "station": "Základnová stanice",
-          "enabled": "Povolit místní MQTT",
           "host": "IPv4 adresa brokeru",
           "port": "Port brokeru",
           "username": "Uživatelské jméno",
@@ -84,6 +84,15 @@
       "local_mqtt_done": {
         "title": "Místní MQTT",
         "description": "Nastavení odesláno; ověřte připojení v aplikaci X-Sense."
+      },
+      "local_mqtt_device": {
+        "title": "Vyberte detektor",
+        "data": {"device": "Zařízení"}
+      },
+      "local_mqtt_transport": {
+        "title": "Připojení zařízení",
+        "description": "Cloudové ovládání tohoto detektoru nebude dostupné. Ostatní zařízení se nezmění.",
+        "data": {"local_only": "Používat pouze místní MQTT"}
       }
     },
     "error": {
@@ -105,6 +114,9 @@
       },
       "activate": {
         "name": "Aktivováno"
+      },
+      "low_co_warning": {
+        "name": "Upozorn\u011bn\u00ed na n\u00edzkou koncentraci oxidu uhelnat\u00e9ho"
       },
       "alarm_status": {
         "name": "Stav alarmu"
@@ -189,6 +201,12 @@
       }
     },
     "button": {
+      "gas_drill": {
+        "name": "N\u00e1cvik plynov\u00e9ho poplachu"
+      },
+      "co_drill": {
+        "name": "N\u00e1cvik poplachu oxidu uhelnat\u00e9ho"
+      },
       "fire_drill": {
         "name": "Cvičný poplach"
       },
@@ -615,6 +633,9 @@
       }
     },
     "switch": {
+      "xcg_night_mode": {
+        "name": "No\u010dn\u00ed re\u017eim"
+      },
       "led_light": {
         "name": "Indikátor LED"
       },
@@ -879,6 +900,24 @@
     }
   },
   "services": {
+    "set_night_schedule": {
+      "name": "No\u010dn\u00ed re\u017eim",
+      "description": "No\u010dn\u00ed re\u017eim: Stav povolen\u00ed; \u010cas za\u010d\u00e1tku (HH:MM nebo HHMM); \u010cas konce (HH:MM nebo HHMM); Dny v t\u00fddnu (1 = ned\u011ble, 7 = sobota).",
+      "fields": {
+        "enabled": {
+          "name": "Stav povolen\u00ed"
+        },
+        "start_time": {
+          "name": "\u010cas za\u010d\u00e1tku (HH:MM nebo HHMM)"
+        },
+        "end_time": {
+          "name": "\u010cas konce (HH:MM nebo HHMM)"
+        },
+        "days": {
+          "name": "Dny v t\u00fddnu (1 = ned\u011ble, 7 = sobota)"
+        }
+      }
+    },
     "force_arm": {
       "fields": {
         "mode": {

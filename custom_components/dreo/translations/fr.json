@@ -55,6 +55,13 @@
       },
       "main_power": {
         "name": "Alimentation principale"
+      },
+      "heater_fault": {
+        "name": "Problème",
+        "state": {
+          "off": "OK",
+          "on": "Défaut"
+        }
       }
     },
     "fan": {
@@ -228,6 +235,14 @@
           "yes": "Oui",
           "no": "Non"
         }
+      },
+      "heater_fault": {
+        "name": "Défaut",
+        "state": {
+          "ok": "OK",
+          "tip_over": "Basculement (P4)",
+          "other": "Autre défaut"
+        }
       }
     },
     "number": {
@@ -316,6 +331,21 @@
           "off": "Éteint",
           "on": "Allumé",
           "auto": "Automatique"
+        }
+      },
+      "horizontal_oscillation_angle": {
+        "name": "Angle d'oscillation horizontale",
+        "state": {
+          "30": "30°",
+          "60": "60°",
+          "90": "90°"
+        }
+      },
+      "vertical_oscillation_angle": {
+        "name": "Angle d'oscillation verticale",
+        "state": {
+          "30": "30°",
+          "60": "60°"
         }
       }
     },

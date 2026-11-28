@@ -55,6 +55,13 @@
           "off": "Nečinný",
           "on": "Topí"
         }
+      },
+      "heater_fault": {
+        "name": "Problém",
+        "state": {
+          "off": "OK",
+          "on": "Porucha"
+        }
       }
     },
     "fan": {
@@ -228,6 +235,14 @@
           "yes": "Ano",
           "no": "Ne"
         }
+      },
+      "heater_fault": {
+        "name": "Porucha",
+        "state": {
+          "ok": "OK",
+          "tip_over": "Převrácení (P4)",
+          "other": "Jiná porucha"
+        }
       }
     },
     "number": {
@@ -316,6 +331,21 @@
           "off": "Vypnuto",
           "on": "Zapnuto",
           "auto": "Automaticky"
+        }
+      },
+      "horizontal_oscillation_angle": {
+        "name": "Horizontální úhel oscilace",
+        "state": {
+          "30": "30°",
+          "60": "60°",
+          "90": "90°"
+        }
+      },
+      "vertical_oscillation_angle": {
+        "name": "Vertikální úhel oscilace",
+        "state": {
+          "30": "30°",
+          "60": "60°"
         }
       }
     },
