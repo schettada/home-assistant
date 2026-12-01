@@ -30,6 +30,16 @@
       }
     }
   },
+  "services": {
+    "set_rgbic_segments": {
+      "name": "Imposta i colori dei segmenti RGBIC",
+      "description": "Imposta i colori ordinati dei segmenti di un purificatore Dreo 530S compatibile.",
+      "fields": {
+        "device_id": {"name": "Dispositivo", "description": "Seleziona un purificatore Dreo 530S compatibile."},
+        "colors": {"name": "Colori dei segmenti", "description": "Inserisci un colore #RRGGBB per ogni segmento nell’ordine del catalogo."}
+      }
+    }
+  },
   "entity": {
     "binary_sensor": {
       "water_empty": {
@@ -149,6 +159,9 @@
       },
       "humidify": {
         "name": "Umidificazione"
+      },
+      "warm_mist": {
+        "name": "Nebbia calda"
       },
       "display_light": {
         "name": "Illuminazione display"
@@ -333,6 +346,15 @@
           "auto": "Automatico"
         }
       },
+      "sensor_light_theme": {
+        "name": "Tema luce del sensore",
+        "state": {
+          "purple_pink": "Viola/Rosa",
+          "blue_green": "Blu/Verde",
+          "green_blue": "Verde/Blu",
+          "orange_yellow": "Arancione/Giallo"
+        }
+      },
       "horizontal_oscillation_angle": {
         "name": "Angolo oscillazione orizzontale",
         "state": {
@@ -354,7 +376,14 @@
         "name": "Luce"
       },
       "rgb_light": {
-        "name": "Luce RGB"
+        "name": "Luce RGB",
+        "state_attributes": {
+          "effect": {
+            "state": {
+              "indicator": "Indicatore"
+            }
+          }
+        }
       },
       "ambient_light": {
         "name": "Luce ambientale"

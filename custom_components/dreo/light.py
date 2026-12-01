@@ -13,6 +13,7 @@ from .haimports import *  # pylint: disable=W0401,W0614
 from .pydreo import PyDreo
 from .pydreo.pydreobasedevice import PyDreoBaseDevice
 from .pydreo.pydreoceilingfan import PyDreoCeilingFan
+from .pydreo.pydreoairpurifier import PyDreoAirPurifier
 from .pydreo.constant import DreoDeviceType  # pylint: disable=C0415
 from .dreobasedevice import DreoBaseDeviceHA
 
@@ -38,6 +39,21 @@ def get_entries(pydreo_devices: list[PyDreoBaseDevice]) -> list[DreoLightHA]:
 
     for pydreo_device in pydreo_devices:
         _LOGGER.debug("get_entries: Adding Lights for %s", pydreo_device.name)
+
+        # Keep the 530S on one model-specific light entity. Other purifiers and
+        # ceiling-fan RGBIC paths continue through their existing branches.
+        if (
+            isinstance(pydreo_device, PyDreoAirPurifier)
+            and pydreo_device.device_definition.supports_rgbic_mode_light
+        ):
+            light_ha_collection.append(Dreo530SRGBICLightHA(pydreo_device))
+            continue
+
+        if (
+            isinstance(pydreo_device, PyDreoAirPurifier)
+            and pydreo_device.device_definition.ambient_light_levels is not None
+        ):
+            light_ha_collection.append(DreoAirPurifierAmbientLightHA(pydreo_device))
 
         # Check if device has a main light (display, main light with brightness/color temp)
         if pydreo_device.is_feature_supported("light_on"):
@@ -263,6 +279,139 @@ class DreoLightHA(DreoBaseDeviceHA, LightEntity):  # pylint: disable=abstract-me
                 (self.min_color_temp_kelvin, self.max_color_temp_kelvin), getattr(self.pydreo_device, self._color_temp_attr, 0)
             )
         )
+
+
+class DreoAirPurifierAmbientLightHA(DreoLightHA):
+    """Expose a purifier's discrete ambient light levels."""
+
+    def __init__(self, device: PyDreoAirPurifier) -> None:
+        levels = device.device_definition.ambient_light_levels
+        super().__init__(
+            device,
+            light_on_attr="ambient_light_on",
+            brightness_attr="ambient_light_level",
+            brightness_scale=(levels[0], levels[-1]),
+        )
+        self._color_mode = ColorMode.BRIGHTNESS
+        self._attr_translation_key = "ambient_light"
+        self._attr_unique_id = f"{device.serial_number}-ambient-light"
+
+    def turn_on(self, **kwargs: Any) -> None:
+        """Turn on at the requested or last-used level."""
+        level = None
+        if ATTR_BRIGHTNESS in kwargs:
+            level = round(brightness_to_value(self._brightness_scale, kwargs[ATTR_BRIGHTNESS]))
+            low, high = self._brightness_scale
+            level = max(low, min(high, level))
+        self.pydreo_device.set_ambient_light(True, level)
+
+    def turn_off(self, **kwargs: Any) -> None:
+        """Turn off and preserve the last brightness level."""
+        self.pydreo_device.set_ambient_light(False)
+
+
+class Dreo530SRGBICLightHA(DreoLightHA):
+    """RGBIC light for DR-HAP010S (530S).
+
+    Effect names are resolved only from ``rgbeffectid`` against the authenticated
+    catalog (no inference from layout ``selected`` flags or remote effects). Color
+    comes from the Constant effect ``wholeColorList`` when the reported id matches
+    that catalog entry, including when the DREO app has that effect saved in
+    ``segments`` layout mode. Firmware may report a stale scene id while another effect
+    is physically active — Home Assistant shows the reported id's catalog label.
+
+    A Home Assistant RGB selection edits the existing Constant effect from the live
+    catalog via ``/api/device/rgb-effect/edit/batch`` with ``applyToDevice``. The write
+    updates ``wholeColorList`` and sets ``currentSelected`` to ``whole``. The ``rgb_color``
+    property is ``None`` while segment mode is active. Custom segment designs are not
+    deleted. The catalog-backed ``<Constant name> (segments)`` effect selects the saved
+    segment configuration without editing either color list.
+    """
+
+    INDICATOR_EFFECT = "indicator"
+
+    def __init__(self, device: PyDreoBaseDevice) -> None:
+        super().__init__(device, light_on_attr="rgbon", brightness_attr="rgbbri")
+        self._attr_translation_key = "rgb_light"
+        self._attr_unique_id = f"{device.serial_number}-rgb-light"
+        self._attr_icon = "mdi:led-strip-variant"
+        self._color_mode = ColorMode.RGB
+
+    @property
+    def rgb_color(self) -> tuple[int, int, int] | None:
+        """Whole-ring color from the catalog or a recent Home Assistant write."""
+        return self.pydreo_device.rgbic_color
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Expose saved per-segment colors for compatible 530S devices."""
+        colors = self.pydreo_device.rgbic_segment_colors
+        return {"segment_colors": colors} if colors is not None else None
+
+    @property
+    def supported_features(self) -> LightEntityFeature:
+        """The 530S supports selecting effects and global RGB color."""
+        return LightEntityFeature.EFFECT
+
+    @property
+    def effect_list(self) -> list[str]:
+        """Use basic and scene effect names from this device's live catalog."""
+        return [*self.pydreo_device.rgbic_selectable_effect_names, self.INDICATOR_EFFECT]
+
+    @property
+    def effect(self) -> str | None:
+        """Report a resolved effect name; unknown device IDs remain unlabeled."""
+        if self.pydreo_device.rgbmode == 1:
+            return self.INDICATOR_EFFECT
+        if self.pydreo_device.rgbmode == 2:
+            return self.pydreo_device.rgbic_effect_name
+        if self.pydreo_device.rgbeffectid is not None:
+            return self.pydreo_device.rgbic_effect_name
+        return None
+
+    async def async_added_to_hass(self) -> None:
+        """Load selectable effect names and persisted whole-ring color from DREO."""
+        await super().async_added_to_hass()
+        try:
+            catalog_applied = await self.hass.async_add_executor_job(self.pydreo_device.fetch_rgbic_catalog)
+        except Exception:  # pylint: disable=broad-except
+            _LOGGER.exception("Unable to load RGBIC effect catalog for %s", self.pydreo_device.name)
+            return
+        if catalog_applied:
+            self.async_write_ha_state()
+
+    def turn_on(self, **kwargs: Any) -> None:
+        """Preserve on/brightness behavior, then apply a color or mode/effect."""
+        effect = kwargs.get(ATTR_EFFECT)
+        selectable_effects = self.pydreo_device.rgbic_selectable_effect_names
+        if effect is not None and effect != self.INDICATOR_EFFECT and effect not in selectable_effects:
+            _LOGGER.warning("turn_on: Unknown RGBIC effect %s for %s", effect, self.pydreo_device.name)
+            return
+
+        # A reported initial state is required before the base light setters can
+        # write power or brightness. Effect selection remains independent: its
+        # own mode setter safely declines when rgbmode has not been reported.
+        can_write_light_state = self.pydreo_device.rgbon is not None and (
+            ATTR_BRIGHTNESS not in kwargs or self.pydreo_device.rgbbri is not None
+        )
+        if can_write_light_state:
+            super().turn_on(**kwargs)
+
+        # A color request maps to the catalog's Constant effect. When HA sends
+        # both attributes together, the explicit color determines the request.
+        if ATTR_RGB_COLOR in kwargs:
+            self.pydreo_device.set_rgbic_effect(color_rgb=kwargs[ATTR_RGB_COLOR])
+        elif effect == self.INDICATOR_EFFECT:
+            self.pydreo_device.set_rgbic_mode(1)
+        elif effect in selectable_effects:
+            self.pydreo_device.set_rgbic_effect(effect)
+
+    def turn_off(self, **kwargs: Any) -> None:
+        """Avoid an off write until the device has reported its current power state."""
+        if self.pydreo_device.rgbon is None:
+            _LOGGER.info("Ignoring 530S light off command until rgbon is reported")
+            return
+        super().turn_off(**kwargs)
 
 
 class DreoRGBLightHA(DreoLightHA):

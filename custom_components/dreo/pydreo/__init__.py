@@ -3,12 +3,13 @@
 # flake8: noqa
 # from .pydreo import PyDreo
 import logging
+import re
 import threading
 import sys
 
 import json
 from itertools import chain
-from typing import Callable, Optional, Tuple, TypeAlias
+from typing import Callable, NoReturn, Optional, Tuple, TypeAlias
 from asyncio.exceptions import CancelledError
 
 from .constant import *
@@ -20,7 +21,7 @@ from .pydreounknowndevice import PyDreoUnknownDevice
 from .pydreotowerfan import PyDreoTowerFan
 from .pydreoaircirculator import PyDreoAirCirculator
 from .pydreoceilingfan import PyDreoCeilingFan
-from .pydreoairpurifier import PyDreoAirPurifier
+from .pydreoairpurifier import PyDreoAirPurifier, RgbicSegmentColorValidationError
 from .pydreoheater import PyDreoHeater
 from .pydreoairconditioner import PyDreoAC
 from .pydreochefmaker import PyDreoChefMaker
@@ -33,6 +34,37 @@ _LOGGER = logging.getLogger(__name__)
 _COMMAND_ACK_TIMEOUT = 2  # seconds to wait for server to confirm command
 _ACK_METHOD_NAMES = {"control-report", "control-reply"}  # consider fast server reply and later device confirmation as ack
 _MAX_COMMAND_RETRIES = 2  # retry failed commands up to this many times
+
+
+def _normalize_catalog_language(language: str | None) -> str:
+    """Return a valid BCP-47 base language, defaulting to English.
+
+    Dreo does not recognize the tested regional catalog codes directly.
+    """
+    if not isinstance(language, str):
+        return "en"
+    language = language.strip()
+    if not re.fullmatch(r"[A-Za-z]{2,3}(?:-[A-Za-z0-9]{1,8})*", language):
+        return "en"
+    return language.split("-", maxsplit=1)[0].lower()
+
+
+def _rgbic_catalog_has_effects(catalog: dict) -> bool:
+    """Return whether a DREO catalog contains selectable basic or scene effects."""
+    for key, effect_type in (("basicEffects", 0), ("sceneEffects", 3)):
+        effects = catalog.get(key)
+        if not isinstance(effects, list):
+            continue
+        if any(
+            isinstance(effect, dict)
+            and effect.get("effectType") == effect_type
+            and effect.get("id")
+            and effect.get("referencedId")
+            and effect.get("name")
+            for effect in effects
+        ):
+            return True
+    return False
 
 # Host delayed scheduler: (delay_seconds, work) -> cancel_fn.
 # Home Assistant installs async_call_later; tests inject a manual scheduler.
@@ -105,9 +137,12 @@ class PyDreo:  # pylint: disable=function-redefined
         debug_test_mode_payload=None,
         token=None,
         region: str | None = None,
+        language: str | None = None,
     ) -> None:
         """Initialize Dreo class with username, password and time zone."""
-        self._transport = CommandTransport(self._transport_consume_message)
+        self._transport = CommandTransport(self._transport_consume_message, self._transport_reconnected)
+        self._transport_reconnect_generation = 0
+        self._transport_reconnect_lock = threading.Lock()
 
         if region in (DREO_AUTH_REGION_NA, DREO_AUTH_REGION_EU):
             self.auth_region = region
@@ -117,6 +152,7 @@ class PyDreo:  # pylint: disable=function-redefined
                 _LOGGER.warning("__init__: Invalid auth region %s. Defaulting to %s", region, DREO_AUTH_REGION_NA)
 
         self._redact = redact
+        self.catalog_language = _normalize_catalog_language(language)
         if redact:
             self.redact = redact
         self.raw_response = None
@@ -309,7 +345,12 @@ class PyDreo:  # pylint: disable=function-redefined
 
         return proc_return
 
-    def load_device_state(self, device: PyDreoBaseDevice) -> bool:
+    def load_device_state(
+        self,
+        device: PyDreoBaseDevice,
+        *,
+        expected_transport_reconnect_generation: int | None = None,
+    ) -> bool:
         """Load device state from API. This is called once upon initialization for each supported device."""
         _LOGGER.debug("load_device_state: %s, enabled: %s", device.name, self.enabled)
         if not self.enabled:
@@ -332,8 +373,16 @@ class PyDreo:  # pylint: disable=function-redefined
         if response and Helpers.code_check(response):
             if DATA_KEY in response and MIXED_KEY in response[DATA_KEY]:
                 device_state = response[DATA_KEY][MIXED_KEY]
-                device.update_state(device_state)
-                proc_return = True
+                if expected_transport_reconnect_generation is None:
+                    device.update_state(device_state)
+                    proc_return = True
+                else:
+                    with self._transport_reconnect_lock:
+                        if expected_transport_reconnect_generation == self._transport_reconnect_generation:
+                            device.update_state(device_state)
+                            proc_return = True
+                        else:
+                            _LOGGER.debug("load_device_state: Ignoring stale reconnect snapshot for %s", device.name)
             else:
                 _LOGGER.error("load_device_state: Mixed state in response not found: %s", device.name)
         else:
@@ -429,12 +478,21 @@ class PyDreo:  # pylint: disable=function-redefined
 
         return setting_value
 
-    def _call_authenticated_api(self, path: str, method: str, payload) -> tuple:
+    def _call_authenticated_api(
+        self,
+        path: str,
+        method: str,
+        payload,
+        header_overrides: dict | None = None,
+    ) -> tuple:
         """Call a Dreo endpoint and retry once after refreshing an expired token."""
         api_url = DREO_API_URL_FORMAT.format(self.api_server_region)
 
         def _call():
-            return Helpers.call_api(api_url, path, method, payload, Helpers.req_headers(self))
+            # Build defaults for each attempt so a refreshed token is used after
+            # a 401; endpoint-specific headers override general account defaults.
+            request_headers = {**Helpers.req_headers(self), **(header_overrides or {})}
+            return Helpers.call_api(api_url, path, method, payload, request_headers)
 
         response, status_code = _call()
         if status_code == 401:
@@ -445,22 +503,147 @@ class PyDreo:  # pylint: disable=function-redefined
 
     def get_rgbic_effect_catalog(self, device: PyDreoBaseDevice) -> dict | None:
         """Return the RGBIC effect catalog used by newer Dreo devices."""
-        response, status_code = self._call_authenticated_api(
-            "/api/device/rgb-effect/all/list",
-            "get",
-            {"devicesn": device.serial_number},  # RGBIC API expects lowercase, not deviceSn
+        language = (
+            self.catalog_language
+            if device.device_definition.supports_rgbic_mode_light
+            else "en"
         )
-        if status_code != 200 or not isinstance(response, dict) or response.get("code") != 0:
+        response = None
+        status_code = None
+
+        def _request(lang: str):
+            nonlocal response, status_code
+            response, status_code = self._call_authenticated_api(
+                "/api/device/rgb-effect/all/list",
+                "get",
+                {"devicesn": device.serial_number},  # RGBIC API expects lowercase, not deviceSn
+                # Keep US fixed intentionally: tested ES/US requests returned the same
+                # Spanish and English names and effect identifiers.
+                header_overrides={"lang": lang, "country": "US", "appversion": "3.8.2"},
+            )
+            if (
+                status_code == 200
+                and isinstance(response, dict)
+                and type(response.get("code")) is int
+                and response["code"] == 0
+                and isinstance(response.get("data"), dict)
+            ):
+                return response["data"]
+            return None
+
+        catalog = _request(language)
+        # Unknown catalog languages already receive English from Dreo. Retry only
+        # after a successful API response that contains no usable effects.
+        if catalog is not None and not _rgbic_catalog_has_effects(catalog):
+            if language != "en":
+                catalog = _request("en")
+                if catalog is not None and not _rgbic_catalog_has_effects(catalog):
+                    catalog = None
+            else:
+                catalog = None
+        if catalog is None:
             _LOGGER.warning(
-                "get_rgbic_effect_catalog: request failed for %s status=%s response=%s",
+                "get_rgbic_effect_catalog: no usable catalog for %s status=%s response=%s",
                 device.name,
                 status_code,
                 Helpers.redactor(json.dumps(response)),
             )
             return None
-        return response.get("data") or {}
+        return catalog
 
-    def set_rgbic_effect(self, device: PyDreoBaseDevice, effect_name: str, color: str | None = None) -> bool:
+    def _prepare_rgbic_edit_batch_entry(
+        self,
+        device: PyDreoBaseDevice,
+        effect: dict,
+        *,
+        effect_name: str,
+        color: str | None = None,
+        current_selected: str | None = None,
+    ) -> dict | None:
+        """Build one ``/api/device/rgb-effect/edit/batch`` item from a catalog entry."""
+        layouts = json.loads(json.dumps(effect.get("layouts") or []))
+        if current_selected is not None:
+            for layout in layouts:
+                if isinstance(layout, dict) and layout.get("viewType") == "SEGMENT_COLOR_LIST":
+                    layout["currentSelected"] = current_selected
+        if color is not None:
+            if not layouts:
+                _LOGGER.warning(
+                    "set_rgbic_effect: color override requires a wholeColorList layout"
+                )
+                return None
+
+            whole_color_layouts = [
+                layout for layout in layouts
+                if isinstance(layout, dict) and "wholeColorList" in layout
+            ]
+            if not whole_color_layouts:
+                _LOGGER.warning(
+                    "set_rgbic_effect: Constant effect has no wholeColorList layout for %s",
+                    device.name,
+                )
+                return None
+
+            for layout in whole_color_layouts:
+                # Catalogs can store wholeColorList on multiple layouts; update all
+                # matching layouts so every persisted whole-color value stays in sync.
+                layout["currentSelected"] = "whole"
+                # The 530S catalog uses lowercase hex, while HCF catalogs use uppercase.
+                if device.device_definition.supports_rgbic_mode_light:
+                    layout["wholeColorList"] = [color.lower()]
+                else:
+                    layout["wholeColorList"] = [color.upper()]
+
+        # `id` identifies this catalog record; `referencedId` is the effect
+        # resource used by the REST subEffects payload. Keep them separate: for
+        # the DR-HAP010S, WebSocket rgbeffectid matches the catalog `id`.
+        referenced_id = effect.get("referencedId")
+        if not referenced_id:
+            _LOGGER.warning(
+                "set_rgbic_effect: effect %s has no referencedId",
+                effect_name,
+            )
+            return None
+
+        entry = {
+            "applyToDevice": True,
+            "devicesn": device.serial_number,
+            "effectType": effect.get("effectType", 0),
+            # Preserve the selected catalog-record ID in the outer edit entry.
+            "id": effect.get("id"),
+            "name": effect.get("name"),
+            "subEffects": [{
+                "effectId": referenced_id,
+                "layouts": layouts,
+            }],
+        }
+        if effect.get("subRemoteEffect") is not None:
+            entry["subRemoteEffect"] = effect.get("subRemoteEffect")
+        return entry
+
+    def _post_rgbic_edit_batch(self, device: PyDreoBaseDevice, payload: list) -> bool:
+        """POST a prepared edit/batch payload using the existing authenticated client."""
+        response, status_code = self._call_authenticated_api(
+            "/api/device/rgb-effect/edit/batch",
+            "post",
+            payload,
+        )
+        if status_code != 200 or not isinstance(response, dict) or response.get("code") != 0:
+            _LOGGER.warning(
+                "RGBIC edit/batch request failed for %s status=%s",
+                device.name,
+                status_code,
+            )
+            return False
+        return True
+
+    def set_rgbic_effect(
+        self,
+        device: PyDreoBaseDevice,
+        effect_name: str,
+        color: str | None = None,
+        current_selected: str | None = None,
+    ) -> bool:
         """Apply a basic RGBIC effect, optionally overriding Constant's whole-ring color."""
         catalog = self.get_rgbic_effect_catalog(device)
         if not catalog:
@@ -474,59 +657,94 @@ class PyDreo:  # pylint: disable=function-redefined
             _LOGGER.warning("set_rgbic_effect: effect %s not found for %s", effect_name, device.name)
             return False
 
-        layouts = json.loads(json.dumps(effect.get("layouts") or []))
-        if color is not None:
-            if effect_name != "Constant" or not layouts:
-                _LOGGER.warning("set_rgbic_effect: color override is only supported by Constant")
-                return False
-
-            # The Constant effect can contain several layouts. Do not assume the
-            # whole-ring colour control is layouts[0]: update the layout(s) that
-            # actually expose wholeColorList and preserve their segmented
-            # colorList unchanged.
-            whole_color_layouts = [
-                layout for layout in layouts
-                if isinstance(layout, dict) and "wholeColorList" in layout
-            ]
-            if not whole_color_layouts:
-                _LOGGER.warning(
-                    "set_rgbic_effect: Constant effect has no wholeColorList layout for %s",
-                    device.name,
-                )
-                return False
-
-            for layout in whole_color_layouts:
-                layout["currentSelected"] = "whole"
-                layout["wholeColorList"] = [color.upper()]
-
-        referenced_id = effect.get("referencedId")
-        if not referenced_id:
-            _LOGGER.warning("set_rgbic_effect: effect %s has no referencedId", effect_name)
-            return False
-
-        payload = [{
-            "applyToDevice": True,
-            "devicesn": device.serial_number,  # RGBIC batch API uses lowercase
-            "effectType": effect.get("effectType", 0),
-            "id": effect.get("id"),
-            "name": effect.get("name"),
-            "subEffects": [{
-                "effectId": referenced_id,
-                "layouts": layouts,
-            }],
-        }]
-        if effect.get("subRemoteEffect") is not None:
-            payload[0]["subRemoteEffect"] = effect.get("subRemoteEffect")
-
-        response, status_code = self._call_authenticated_api(
-            "/api/device/rgb-effect/edit/batch",
-            "post",
-            payload,
+        entry = self._prepare_rgbic_edit_batch_entry(
+            device, effect, effect_name=effect_name, color=color,
+            current_selected=current_selected,
         )
-        if status_code != 200 or not isinstance(response, dict) or response.get("code") != 0:
-            _LOGGER.warning("set_rgbic_effect: request failed for %s status=%s", device.name, status_code)
+        if entry is None:
             return False
-        return True
+        return self._post_rgbic_edit_batch(device, [entry])
+
+    def set_rgbic_segment_colors(
+        self,
+        device: PyDreoBaseDevice,
+        colors: list[str],
+    ) -> bool:
+        """Set saved segment colors on a compatible 530S purifier.
+
+        For supported devices, raise ``RgbicSegmentColorValidationError`` for invalid
+        color input or count. Return ``False`` for unsupported devices, an unavailable
+        catalog/effect/layout, or a failed API write.
+        """
+        if not device.device_definition.supports_rgbic_mode_light:
+            return False
+
+        def validation_failed(message: str) -> NoReturn:
+            _LOGGER.warning("set_rgbic_segment_colors: %s for %s", message, device.name)
+            raise RgbicSegmentColorValidationError(message)
+
+        if not isinstance(colors, list):
+            validation_failed("colors must be a list of #RRGGBB strings")
+        for index, color in enumerate(colors, start=1):
+            if not PyDreoAirPurifier._rgbic_segment_color_list_valid([color]):
+                validation_failed(
+                    f"Color at position {index} must be a valid #RRGGBB hexadecimal value."
+                )
+
+        colors = [value.lower() for value in colors]
+        catalog = self.get_rgbic_effect_catalog(device)
+        if not catalog:
+            return False
+        effect = PyDreoAirPurifier._rgbic_color_effect(catalog)
+        if effect is None:
+            _LOGGER.warning("set_rgbic_segment_colors: no compatible Constant effect for %s", device.name)
+            return False
+        layout = PyDreoAirPurifier._rgbic_segment_layout(effect)
+        if layout is None:
+            _LOGGER.warning("set_rgbic_segment_colors: no valid segment color layout for %s", device.name)
+            return False
+        catalog_colors = layout.get("colorList")
+        if len(colors) != len(catalog_colors):
+            expected = len(catalog_colors)
+            validation_failed(f"Expected {expected} colors, got {len(colors)}.")
+        entry = self._prepare_rgbic_edit_batch_entry(device, effect, effect_name=effect["name"])
+        if entry is None:
+            return False
+        layouts = entry["subEffects"][0]["layouts"]
+        layout_index = next(
+            index for index, candidate in enumerate(effect.get("layouts") or [])
+            if candidate is layout
+        )
+        layouts[layout_index]["currentSelected"] = "segment"
+        layouts[layout_index]["colorList"] = list(colors)
+        return self._post_rgbic_edit_batch(device, [entry])
+
+    def set_rgbic_scene_effect(self, device: PyDreoBaseDevice, effect_name: str) -> bool:
+        """Apply a scene RGBIC effect (catalog ``sceneEffects``, ``effectType`` 3)."""
+        catalog = self.get_rgbic_effect_catalog(device)
+        if not catalog:
+            return False
+
+        effect = next(
+            (
+                item
+                for item in (catalog.get("sceneEffects") or [])
+                if item.get("name") == effect_name and item.get("effectType") == 3
+            ),
+            None,
+        )
+        if effect is None:
+            _LOGGER.warning(
+                "set_rgbic_scene_effect: scene %s not found for %s",
+                effect_name,
+                device.name,
+            )
+            return False
+
+        entry = self._prepare_rgbic_edit_batch_entry(device, effect, effect_name=effect_name)
+        if entry is None:
+            return False
+        return self._post_rgbic_edit_batch(device, [entry])
 
     def set_device_setting(self, device: PyDreoBaseDevice, setting: DreoDeviceSetting, value: bool | int) -> None:
         """Set a device setting from the API."""
@@ -658,8 +876,49 @@ class PyDreo:  # pylint: disable=function-redefined
         if not self.debug_test_mode:
             self._transport.start_transport(self.api_server_region, self.token)
 
+    def _transport_reconnected(self) -> None:
+        """Refresh RGBIC state after an established WebSocket reconnects."""
+        devices = [
+            device for device in self.devices
+            if isinstance(device, PyDreoAirPurifier) and device.device_definition.supports_rgbic_mode_light
+        ]
+        with self._transport_reconnect_lock:
+            self._transport_reconnect_generation += 1
+            reconnect_generation = self._transport_reconnect_generation
+            for device in devices:
+                device.handle_websocket_reconnect()
+        if not devices:
+            return
+
+        def _refresh() -> None:
+            for device in devices:
+                if reconnect_generation != self._transport_reconnect_generation:
+                    return
+                try:
+                    state_applied = self.load_device_state(
+                        device,
+                        expected_transport_reconnect_generation=reconnect_generation,
+                    )
+                    if reconnect_generation != self._transport_reconnect_generation:
+                        return
+                    catalog_applied = device.fetch_rgbic_catalog()
+                    if state_applied or catalog_applied:
+                        device._do_callbacks()
+                except Exception:  # pylint: disable=broad-except
+                    _LOGGER.exception(
+                        "_transport_reconnected: RGBIC state refresh failed for %s",
+                        device.name,
+                    )
+
+        try:
+            self.schedule_call_later(0, _refresh)
+        except Exception:  # pylint: disable=broad-except
+            _LOGGER.exception("_transport_reconnected: Could not schedule RGBIC state refresh")
+
     def stop_transport(self) -> None:
         """Close down the transport socket and dispose device resources."""
+        with self._transport_reconnect_lock:
+            self._transport_reconnect_generation += 1
         # Cancel device-owned delayed work before tearing down the WebSocket so
         # callbacks cannot run after unload.
         for device in list(self.devices):

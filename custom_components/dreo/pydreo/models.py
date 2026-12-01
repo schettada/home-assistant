@@ -91,6 +91,18 @@ class DreoDeviceDetails:
     supports_rgbic_effect_api: bool
     """Whether this model supports the RGBIC effect REST API."""
 
+    supports_rgbic_mode_light: bool
+    """Whether this model supports the RGBIC mode-based ambient light controls."""
+
+    supports_display_mode: bool
+    """True if the "lightmode" key is a verified display setting (0 = off, 1 = on, 2 = auto-brightness)
+    on this air circulator. Opt-in per model: other circulators report "lightmode" too, but its values
+    have not been verified for them."""
+
+    sensor_light_themes: tuple | None
+    """Presence-sensor light colour themes, in the order the Dreo app lists them. Each theme is a
+    (batmcolor, fatmcolor) pair of packed 24-bit RGB ints that must be sent together. None = not supported."""
+
     def __init__(
         self,
         device_type: DreoDeviceType = None,
@@ -105,6 +117,9 @@ class DreoDeviceDetails:
         ambient_light_levels: tuple | None = None,
         filter_life_percent: bool = False,
         supports_rgbic_effect_api: bool = False,
+        supports_rgbic_mode_light: bool = False,
+        supports_display_mode: bool = False,
+        sensor_light_themes: tuple | None = None,
     ):
         if device_type is None:
             raise ValueError("device_type is required")
@@ -123,6 +138,9 @@ class DreoDeviceDetails:
         self.ambient_light_levels = ambient_light_levels
         self.filter_life_percent = filter_life_percent
         self.supports_rgbic_effect_api = supports_rgbic_effect_api
+        self.supports_rgbic_mode_light = supports_rgbic_mode_light
+        self.supports_display_mode = supports_display_mode
+        self.sensor_light_themes = sensor_light_themes
 
 
 @dataclass
@@ -159,6 +177,7 @@ class DreoHeaterDeviceDetails(DreoDeviceDetails):
         temperature_includes_offset: bool = False,
         ambient_light_levels: tuple | None = None,
         axis_oscillation: bool = False,
+        uses_integer_mode: bool = False,
     ):
         # Set default ranges if not provided
         if device_ranges is None:
@@ -188,6 +207,7 @@ class DreoHeaterDeviceDetails(DreoDeviceDetails):
         # the oscillating axes and "cruiseconf" holds both arcs. They are exposed as per-axis switches
         # and angle selects, and the climate swing modes are off/horizontal/vertical/both.
         self.axis_oscillation = axis_oscillation
+        self.uses_integer_mode = uses_integer_mode
         if self.modes is None:
             self.modes = [
                 DreoHeaterMode.COOLAIR,
@@ -438,7 +458,24 @@ SUPPORTED_DEVICES = {
     "DR-HPF007S": DreoDeviceDetails(
         device_type=DreoDeviceType.AIR_CIRCULATOR,
         preset_modes=[("normal", 1), ("natural", 2), ("sleep", 3), ("auto", 4), ("turbo", 5), ("custom", 6)],
-        device_ranges={SPEED_RANGE: (1, 9), HORIZONTAL_ANGLE_RANGE: (-75, 75), VERTICAL_ANGLE_RANGE: (-30, 90)},
+        # tempoffset is a whole-degree (°F) offset, -10..+10 in the Dreo app. The reported temperature
+        # already includes it (verified from app logs: setting +1 moved the reading 74 -> 75).
+        device_ranges={
+            SPEED_RANGE: (1, 9),
+            HORIZONTAL_ANGLE_RANGE: (-75, 75),
+            VERTICAL_ANGLE_RANGE: (-30, 90),
+            TEMPERATURE_OFFSET_RANGE: (-10, 10),
+        },
+        # lightmode verified from app logs: 0 = off, 1 = on, 2 = auto.
+        supports_display_mode=True,
+        # Sensor light colour themes verified from app logs, in the order the app lists them:
+        # Purple/Pink, Blue/Green, Green/Blue, Orange/Yellow.
+        sensor_light_themes=(
+            (2556027, 13315839),
+            (11131, 3080097),
+            (36728, 255),
+            (6894848, 16769838),
+        ),
     ),
     "DR-HPF005S": DreoDeviceDetails(
         device_type=DreoDeviceType.AIR_CIRCULATOR,
@@ -543,6 +580,7 @@ SUPPORTED_DEVICES = {
         device_type=DreoDeviceType.AIR_PURIFIER,
         preset_modes=[("auto", "auto"), ("manual", "manual"), ("sleep", "sleep"), ("turbo", "turbo")],
         device_ranges={SPEED_RANGE: (1, 4)},
+        ambient_light_levels=(1, 2, 3),
         override_fn=_hap009s_override,
     ),
     # DR-HAP010S (Air Purifier 530S) diagnostics report an empty controlsConf object, so the
@@ -554,6 +592,7 @@ SUPPORTED_DEVICES = {
         preset_modes=[("auto", "auto"), ("manual", "manual"), ("sleep", "sleep"), ("turbo", "turbo")],
         device_ranges={SPEED_RANGE: (1, 4)},
         override_fn=_hap009s_override,
+        supports_rgbic_mode_light=True,
     ),
     # DR-HAP007S (Air Purifier 337S/337AS) diagnostics report an empty controlsConf object, so the
     # speed range and preset modes cannot be auto-detected; it reports mode "turbo" with windlevel 4.
@@ -578,9 +617,10 @@ SUPPORTED_DEVICES = {
     ),
     # Temperature offset measured by the owner (issue #952): the app sets -2 to +2 °C, stored as "tempoffset"
     # in °F (2 per °C), and the reported temperature already includes it.
+    # Fan-only speeds F1-F3 use "coollevel" (issue #983).
     "DR-HSH006S": DreoHeaterDeviceDetails(
         swing_modes=[SWING_OFF, SWING_ON],
-        device_ranges={TEMPERATURE_OFFSET_RANGE: (-4, 4)},
+        device_ranges={TEMPERATURE_OFFSET_RANGE: (-4, 4), COOL_RANGE: (1, 3)},
         temperature_includes_offset=True,
     ),
     "DR-HSH009S": DreoHeaterDeviceDetails(
@@ -605,7 +645,9 @@ SUPPORTED_DEVICES = {
     # DR-HSH034S (714S) oscillates horizontally (30/60/90°) and vertically (30/60°), each on its own
     # (issue #982). "oscmode" is a bitmask of the oscillating axes (1 horizontal, 2 vertical); 4 is
     # rejected. The arcs are set through "cruiseconf" ("top,right,bottom,left" in degrees).
+    # Fan-only speeds F1-F3 use "coollevel" (issue #983).
     "DR-HSH034S": DreoHeaterDeviceDetails(
+        device_ranges={COOL_RANGE: (1, 3)},
         swing_modes=list(HEATER_AXIS_OSCMODE_SWING_MAP.values()),
         axis_oscillation=True,
     ),
@@ -634,6 +676,7 @@ SUPPORTED_DEVICES = {
     # Temperature offset measured by the owner (issue #952): the app sets -5 to +5 °C, stored as "tempoffset"
     # in °F (2 per °C); the reported temperature is raw, so the offset is added to it.
     "DR-HSH016S": DreoHeaterDeviceDetails(
+        uses_integer_mode=True,
         device_ranges={HEAT_RANGE: (1, 5), COOL_RANGE: (1, 12), TEMPERATURE_OFFSET_RANGE: (-10, 10)},
         ptc_read_only=True,
         swing_modes=[SWING_OFF, *HEATER_HOSC_SWING_ANGLES.keys()],
@@ -644,6 +687,7 @@ SUPPORTED_DEVICES = {
     # Are these even used?  They don't show up as model numbers.  Should they be a DR prefix?
     # "WH714S" is the series name the Dreo app gives the DR-HSH034S, so it shares that definition.
     "WH714S": DreoHeaterDeviceDetails(
+        device_ranges={COOL_RANGE: (1, 3)},
         swing_modes=list(HEATER_AXIS_OSCMODE_SWING_MAP.values()),
         axis_oscillation=True,
     ),

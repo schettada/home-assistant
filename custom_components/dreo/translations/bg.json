@@ -30,6 +30,16 @@
       }
     }
   },
+  "services": {
+    "set_rgbic_segments": {
+      "name": "Задаване на RGBIC цветове на сегментите",
+      "description": "Задава цветовете по ред на сегментите на съвместим Dreo 530S.",
+      "fields": {
+        "device_id": {"name": "Устройство", "description": "Изберете съвместим пречиствател Dreo 530S."},
+        "colors": {"name": "Цветове на сегментите", "description": "Въведете цвят #RRGGBB за всеки сегмент по реда в каталога."}
+      }
+    }
+  },
   "entity": {
     "binary_sensor": {
       "water_empty": {
@@ -149,6 +159,9 @@
       },
       "humidify": {
         "name": "Овлажняване"
+      },
+      "warm_mist": {
+        "name": "Топла мъгла"
       },
       "display_light": {
         "name": "Подсветка на дисплея"
@@ -333,6 +346,15 @@
           "auto": "Автоматичен"
         }
       },
+      "sensor_light_theme": {
+        "name": "Тема на светлината на сензора",
+        "state": {
+          "purple_pink": "Лилаво/Розово",
+          "blue_green": "Синьо/Зелено",
+          "green_blue": "Зелено/Синьо",
+          "orange_yellow": "Оранжево/Жълто"
+        }
+      },
       "horizontal_oscillation_angle": {
         "name": "Хоризонтален ъгъл на осцилация",
         "state": {
@@ -354,7 +376,14 @@
         "name": "Осветление"
       },
       "rgb_light": {
-        "name": "RGB осветление"
+        "name": "RGB осветление",
+        "state_attributes": {
+          "effect": {
+            "state": {
+              "indicator": "Индикатор"
+            }
+          }
+        }
       },
       "ambient_light": {
         "name": "Околно осветление"

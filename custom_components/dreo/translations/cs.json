@@ -30,6 +30,16 @@
       }
     }
   },
+  "services": {
+    "set_rgbic_segments": {
+      "name": "Nastavit barvy segmentů RGBIC",
+      "description": "Nastaví barvy segmentů kompatibilního zařízení Dreo 530S v pořadí katalogu.",
+      "fields": {
+        "device_id": {"name": "Zařízení", "description": "Vyberte kompatibilní čističku Dreo 530S."},
+        "colors": {"name": "Barvy segmentů", "description": "Zadejte barvu #RRGGBB pro každý segment v pořadí katalogu."}
+      }
+    }
+  },
   "entity": {
     "binary_sensor": {
       "water_empty": {
@@ -143,6 +153,9 @@
       },
       "humidify": {
         "name": "Zvlhčování"
+      },
+      "warm_mist": {
+        "name": "Teplá mlha"
       },
       "display_light": {
         "name": "Osvětlení displeje"
@@ -333,6 +346,15 @@
           "auto": "Automaticky"
         }
       },
+      "sensor_light_theme": {
+        "name": "Motiv světla senzoru",
+        "state": {
+          "purple_pink": "Fialová/Růžová",
+          "blue_green": "Modrá/Zelená",
+          "green_blue": "Zelená/Modrá",
+          "orange_yellow": "Oranžová/Žlutá"
+        }
+      },
       "horizontal_oscillation_angle": {
         "name": "Horizontální úhel oscilace",
         "state": {
@@ -354,7 +376,14 @@
         "name": "Světlo"
       },
       "rgb_light": {
-        "name": "RGB světlo"
+        "name": "RGB světlo",
+        "state_attributes": {
+          "effect": {
+            "state": {
+              "indicator": "Indikátor"
+            }
+          }
+        }
       },
       "ambient_light": {
         "name": "Noční osvětlení"

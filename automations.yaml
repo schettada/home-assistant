@@ -1341,3 +1341,30 @@
     target:
       entity_id: valve.sump_pump
   mode: single
+- id: '1796008554813'
+  alias: Neeva Bedroom Light v1
+  description: ''
+  triggers:
+  - trigger: occupancy.cleared
+    target:
+      entity_id: binary_sensor.neeva_bedroom_occupancy
+    options:
+      behavior: each
+      for:
+        hours: 0
+        minutes: 10
+        seconds: 0
+  conditions:
+  - condition: light.is_on
+    target:
+      entity_id: light.neeva_bedroom_light
+    options:
+      behavior: any
+      for: 00:00:00
+  actions:
+  - action: light.turn_off
+    metadata: {}
+    target:
+      entity_id: light.neeva_bedroom_light
+    data: {}
+  mode: single
