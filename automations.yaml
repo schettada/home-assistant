@@ -1,42 +1,3 @@
-- id: '1661747369154'
-  alias: HA Start/Stop
-  description: Notifies Sooraj (admin only) when Home Assistant starts or shuts down.
-  triggers:
-  - event: start
-    id: hastart
-    platform: homeassistant
-  - event: shutdown
-    id: hastop
-    platform: homeassistant
-  conditions: []
-  actions:
-  - choose:
-    - conditions:
-      - condition: trigger
-        id: hastart
-      sequence:
-      - delay:
-          seconds: 30
-      - action: notify.send_message
-        target:
-          entity_id: notify.sj
-        data:
-          title: ✅ CrashPad Online
-          message: Home Assistant started successfully at {{ now().strftime("%-I:%M
-            %p") }} on {{ now().strftime("%A, %B %-d") }}
-    - conditions:
-      - condition: trigger
-        id: hastop
-      sequence:
-      - action: notify.send_message
-        target:
-          entity_id: notify.sj
-        data:
-          title: ⚠️ CrashPad Offline
-          message: Home Assistant is shutting down at {{ now().strftime("%-I:%M %p")
-            }} on {{ now().strftime("%A, %B %-d") }}
-    default: []
-  mode: single
 - id: '1663995445012'
   alias: Alarmo
   description: ''
@@ -279,45 +240,6 @@
             action: alarmo.arm
   mode: parallel
   max: 10
-- id: '1664594503267'
-  alias: Auto Arm Security
-  description: Automatically locks the front door and arms the alarm in away mode
-    when both Sooraj and Arleepta have been away for 5 minutes. Only triggers if alarm
-    is currently disarmed.
-  triggers:
-  - platform: state
-    entity_id:
-    - person.sooraj_chettada
-    - person.arleepta
-    to: not_home
-    for:
-      hours: 0
-      minutes: 5
-      seconds: 0
-    id: person_away
-  conditions:
-  - condition: state
-    entity_id: alarm_control_panel.home
-    state: disarmed
-  - condition: state
-    entity_id: person.sooraj_chettada
-    state: not_home
-  - condition: state
-    entity_id: person.arleepta
-    state: not_home
-  actions:
-  - device_id: f6fb94ee1b2f598b481ded658a4af30b
-    domain: lock
-    entity_id: 191d58b23eef085ccf6f38511077e5cd
-    type: lock
-  - data:
-      code: '1985'
-      mode: away
-      force: true
-      skip_delay: true
-      entity_id: alarm_control_panel.home
-    action: alarmo.arm
-  mode: single
 - id: '1677274589664'
   alias: Rack Light On/Off
   description: Toggles the network rack light via its Zigbee button (single press).
@@ -831,44 +753,6 @@
   - action: hassio.host_shutdown
     data: {}
   mode: single
-- id: '1780348574852'
-  alias: Power Status v2
-  description: Notifies all phones critically when mains power is lost (UPS kicks
-    in) or restored. Bypasses quiet mode.
-  triggers:
-  - entity_id:
-    - sensor.tripp_lite_status
-    from: Online
-    id: poweroff
-    platform: state
-  - entity_id:
-    - sensor.tripp_lite_status
-    id: poweron
-    platform: state
-    to: Online
-  actions:
-  - choose:
-    - conditions:
-      - condition: trigger
-        id: poweroff
-      sequence:
-      - action: script.notify_v3
-        data:
-          critical: true
-          message: CrashPad has lost mains power and is running on UPS battery. {{
-            now().strftime('%-I:%M %p') }}
-          title: ⚡ Power Outage
-    - conditions:
-      - condition: trigger
-        id: poweron
-      sequence:
-      - action: script.notify_v3
-        data:
-          critical: true
-          message: Mains power has been restored. UPS is back online. {{ now().strftime('%-I:%M
-            %p') }}
-          title: ✅ Power Restored
-  mode: single
 - id: '1780348587251'
   alias: 3D Printer Control v2
   description: Notifies Sooraj when a 3D print completes, but only if the printer
@@ -1071,36 +955,6 @@
         code: '1985'
       target:
         entity_id: alarm_control_panel.home
-  mode: single
-- id: '1780615151101'
-  alias: Auto Arm Security v2
-  description: Automatically locks the front door and arms the alarm in away mode
-    when BOTH Sooraj and Arleepta have been simultaneously away for 5 minutes. Uses
-    a combined template trigger so GPS flickers on either person reset the clock correctly.
-    Only fires if alarm is currently disarmed.
-  triggers:
-  - platform: template
-    value_template: '{{ is_state(''person.sooraj_chettada'', ''not_home'') and is_state(''person.arleepta'',
-      ''not_home'') }}'
-    for:
-      hours: 0
-      minutes: 5
-      seconds: 0
-  conditions:
-  - condition: state
-    entity_id: alarm_control_panel.home
-    state: disarmed
-  actions:
-  - action: lock.lock
-    target:
-      entity_id: lock.garage_door_lock
-  - data:
-      code: '1985'
-      mode: away
-      force: true
-      skip_delay: true
-      entity_id: alarm_control_panel.home
-    action: alarmo.arm
   mode: single
 - id: '1781411532718'
   alias: Power Status v3
