@@ -4,7 +4,7 @@
     "version": 1,
     "source": "zigbee-herdsman@11.3.0",
     "internal": {
-      "date": "2026-12-03T03:03:56.073Z",
+      "date": "2026-12-05T03:03:56.046Z",
       "ezspVersion": 18
     }
   },
@@ -40,7 +40,7 @@
   "network_key": {
     "key": "90ddf997f363132faa9f1dc2f75d1b66",
     "sequence_number": 0,
-    "frame_counter": 3060063
+    "frame_counter": 3084966
   },
   "devices": []
 }

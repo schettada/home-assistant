@@ -698,14 +698,16 @@
           - light.driveway_light
           - light.porch_light
           - light.staircase_light
+          - light.loft_christmas_tree
         data: {}
-        enabled: false
+        enabled: true
       - action: light.turn_on
         target:
           entity_id:
           - light.kitchen_light
           - light.staircase_light
         data: {}
+        enabled: false
     - conditions:
       - condition: trigger
         id: night
@@ -730,7 +732,9 @@
       sequence:
       - action: light.turn_off
         target:
-          entity_id: light.outdoor
+          entity_id:
+          - light.loft_christmas_tree
+          - light.outdoor_lights
         data: {}
   mode: restart
 - id: '1780348561530'
