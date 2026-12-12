@@ -1205,7 +1205,7 @@
   triggers:
   - trigger: occupancy.cleared
     target:
-      entity_id: binary_sensor.neeva_bedroom_occupancy
+      entity_id: binary_sensor.neeva_bedroom_multisensor_occupancy
     options:
       behavior: each
       for:
