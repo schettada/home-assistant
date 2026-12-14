@@ -11,13 +11,22 @@
         "data_description": {
           "region": "Vyberte cloudový region Dreo pro váš účet. Pro většinu uživatelů funguje automatické zjištění."
         }
+      },
+      "reauth_confirm": {
+        "title": "Zadejte nové heslo pro Dreo",
+        "data": {
+          "password": "Heslo"
+        }
       }
     },
     "error": {
-      "invalid_auth": "Ověření selhalo."
+      "invalid_auth": "Ověření selhalo.",
+      "cannot_connect": "Nepodařilo se připojit k Dreo."
     },
     "abort": {
-      "single_instance_allowed": "Povolena je pouze jedna instance."
+      "single_instance_allowed": "Povolena je pouze jedna instance.",
+      "already_configured": "Tento účet je již nakonfigurován.",
+      "reauth_successful": "Ověření bylo úspěšné."
     }
   },
   "options": {
@@ -154,6 +163,9 @@
       "display_auto_off": {
         "name": "Automatické vypnutí displeje"
       },
+      "ambient_light": {
+        "name": "Noční osvětlení"
+      },
       "panel_sound": {
         "name": "Zvuk panelu"
       },
@@ -248,6 +260,9 @@
       },
       "pm25": {
         "name": "PM2.5"
+      },
+      "air_quality_level": {
+        "name": "Úroveň kvality vzduchu"
       },
       "water": {
         "name": "Hladina vody",

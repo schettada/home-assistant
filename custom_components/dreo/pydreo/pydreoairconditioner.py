@@ -1,7 +1,6 @@
 """Dreo API for controlling air conditioners."""
 
 import logging
-from enum import IntEnum
 from typing import TYPE_CHECKING, Dict
 
 from .constant import (
@@ -31,7 +30,8 @@ from .constant import (
 )
 
 from .pydreobasedevice import PyDreoBaseDevice
-from .models import DreoACDeviceDetails, DreoDeviceDetails
+from .helpers import Helpers
+from .models import DreoACDeviceDetails
 
 AC_OSC_ON = 2
 AC_OSC_OFF = 0
@@ -396,7 +396,8 @@ class PyDreoAC(PyDreoBaseDevice):
 
     def handle_server_update(self, message):
         """Process a websocket update"""
-        _LOGGER.debug("handle_server_update: handle_server_update(%s): %s", self.name, message)
+        if _LOGGER.isEnabledFor(logging.DEBUG):
+            _LOGGER.debug("handle_server_update: %s received %s", self.name, Helpers.api_log_json(message))
 
         val_poweron = self.get_server_update_key_value(message, POWERON_KEY)
         if isinstance(val_poweron, bool):

@@ -8,6 +8,7 @@ import threading
 import sys
 
 import json
+from functools import partial
 from itertools import chain
 from typing import Callable, NoReturn, Optional, Tuple, TypeAlias
 from asyncio.exceptions import CancelledError
@@ -15,7 +16,7 @@ from asyncio.exceptions import CancelledError
 from .constant import *
 from .helpers import Helpers
 from .models import *
-from .commandtransport import CommandTransport
+from .commandtransport import CommandTransport, LoginRejected
 from .pydreobasedevice import PyDreoBaseDevice, UnknownModelError, UnknownProductError
 from .pydreounknowndevice import PyDreoUnknownDevice
 from .pydreotowerfan import PyDreoTowerFan
@@ -49,9 +50,12 @@ def _normalize_catalog_language(language: str | None) -> str:
     return language.split("-", maxsplit=1)[0].lower()
 
 
-def _rgbic_catalog_has_effects(catalog: dict) -> bool:
-    """Return whether a DREO catalog contains selectable basic or scene effects."""
-    for key, effect_type in (("basicEffects", 0), ("sceneEffects", 3)):
+def _rgbic_catalog_has_effects(catalog: dict, *, include_remote: bool = False) -> bool:
+    """Return whether a DREO catalog contains selectable effects."""
+    sections = [("basicEffects", 0), ("sceneEffects", 3)]
+    if include_remote:
+        sections.append(("remoteEffects", 2))
+    for key, effect_type in sections:
         effects = catalog.get(key)
         if not isinstance(effects, list):
             continue
@@ -107,7 +111,7 @@ _DREO_DEVICE_TYPE_TO_CLASS = {
 }
 
 
-class PyDreo:  # pylint: disable=function-redefined
+class PyDreo:
     """Dreo API functions.
 
     Threading model (when used under Home Assistant)
@@ -140,9 +144,15 @@ class PyDreo:  # pylint: disable=function-redefined
         language: str | None = None,
     ) -> None:
         """Initialize Dreo class with username, password and time zone."""
-        self._transport = CommandTransport(self._transport_consume_message, self._transport_reconnected)
+        self._re_login_lock = threading.Lock()
+        self._transport = CommandTransport(
+            self._transport_consume_message,
+            self._transport_reconnected,
+            auth_failed_callback=partial(self._re_login, raise_on_rejection=True),
+        )
         self._transport_reconnect_generation = 0
         self._transport_reconnect_lock = threading.Lock()
+        self._device_report_generations: dict[str, int] = {}
 
         if region in (DREO_AUTH_REGION_NA, DREO_AUTH_REGION_EU):
             self.auth_region = region
@@ -156,12 +166,11 @@ class PyDreo:  # pylint: disable=function-redefined
         if redact:
             self.redact = redact
         self.raw_response = None
-        self.username: str = username
+        self.username: str = username.strip() if isinstance(username, str) else username
         self.password: str = password
         self.token = token
         self.account_id = None
         self.enabled = False
-        self.in_process = False
         self._dev_list = {}
         self._device_list_by_sn = {}
         self.devices: list[PyDreoBaseDevice] = []
@@ -222,22 +231,15 @@ class PyDreo:  # pylint: disable=function-redefined
             Helpers.shouldredact = False
         self._redact = new_flag
 
-    def add_dev_test(self, new_dev: dict) -> bool:
-        """Test if new device should be added - True = Add."""
-        if "cid" in new_dev:
-            for _, v in self._dev_list.items():
-                for dev in v:
-                    if dev.deviceId == new_dev.get(DEVICEID_KEY):
-                        return False
-        return True
-
     @staticmethod
     def set_dev_id(devices: list) -> list:
         """Return device list, filtering out devices without a deviceId."""
-        return [dev for dev in devices if dev.get("deviceId") is not None]
+        return [dev for dev in devices if isinstance(dev, dict) and dev.get("deviceId") is not None]
 
     def _process_devices(self, dev_list: list) -> bool:
         """Instantiate Device Objects."""
+        if not dev_list:
+            return True
         devices = self.set_dev_id(dev_list)
         _LOGGER.debug("_process_devices: Processing devices")
         num_devices = 0
@@ -255,9 +257,8 @@ class PyDreo:  # pylint: disable=function-redefined
         # else:
         #    self.remove_old_devices(devices)
 
-        # devices[:] = [x for x in devices if self.add_dev_test(x)]
-
         # detail_keys = ['deviceType', 'deviceName', 'deviceStatus']
+        initial_device_count = len(self.devices)
         for dev in devices:
             # Get the state of the device...separate API call...boo
             try:
@@ -265,6 +266,7 @@ class PyDreo:  # pylint: disable=function-redefined
 
                 _LOGGER.debug("_process_devices: Found device with model %s", model)
 
+                device_details = None
                 if model is not None:
                     # Get the prefix of the model number to match against the supported devices.
                     # Not all models will have known prefixes.
@@ -275,7 +277,6 @@ class PyDreo:  # pylint: disable=function-redefined
                             _LOGGER.debug("_process_devices: Prefix %s assigned from model %s", model_prefix, model)
                             break
 
-                    device_details = None
                     if model in SUPPORTED_DEVICES:
                         _LOGGER.debug("_process_devices: Device %s found!", model)
                         device_details = SUPPORTED_DEVICES[model]
@@ -303,13 +304,17 @@ class PyDreo:  # pylint: disable=function-redefined
                 if device_details.override_fn is not None:
                     device_details.override_fn(device)
 
-                self.devices.append(device)
-
                 self._device_list_by_sn[device.serial_number] = device
+                self.devices.append(device)
             except UnknownModelError as ume:
                 _LOGGER.warning("_process_devices: Unknown device model: %s", ume)
-                _LOGGER.debug("_process_devices: %s", dev)
+                _LOGGER.debug("_process_devices: %s", Helpers.api_log_json(dev))
+            except Exception:
+                _LOGGER.exception("_process_devices: Failed to initialize device %s", dev.get("deviceId"))
 
+        if len(self.devices) == initial_device_count:
+            _LOGGER.warning("_process_devices: None of the reported devices initialized")
+            return False
         return True
 
     def load_devices(self) -> bool:
@@ -317,7 +322,6 @@ class PyDreo:  # pylint: disable=function-redefined
         if not self.enabled:
             return False
 
-        self.in_process = True
         proc_return = False
 
         response = None
@@ -333,15 +337,14 @@ class PyDreo:  # pylint: disable=function-redefined
         self.raw_response = response
 
         if response and Helpers.code_check(response):
-            if DATA_KEY in response and LIST_KEY in response[DATA_KEY]:
-                device_list = response[DATA_KEY][LIST_KEY]
+            data = response.get(DATA_KEY)
+            device_list = data.get(LIST_KEY) if isinstance(data, dict) else None
+            if isinstance(device_list, list):
                 proc_return = self._process_devices(device_list)
             else:
                 _LOGGER.error("load_devices: Device list in response not found")
         else:
             _LOGGER.warning("load_devices: Error retrieving device list")
-
-        self.in_process = False
 
         return proc_return
 
@@ -351,49 +354,50 @@ class PyDreo:  # pylint: disable=function-redefined
         *,
         expected_transport_reconnect_generation: int | None = None,
     ) -> bool:
-        """Load device state from API. This is called once upon initialization for each supported device."""
+        """Load a REST state snapshot at initialization or after reconnect."""
         _LOGGER.debug("load_device_state: %s, enabled: %s", device.name, self.enabled)
         if not self.enabled:
             return False
 
-        self.in_process = True
-        proc_return = False
+        serial_number = device.serial_number
+        reconnect_refresh = expected_transport_reconnect_generation is not None
+        attempts = 2 if reconnect_refresh else 1
 
-        response = None
+        for _ in range(attempts):
+            with self._transport_reconnect_lock:
+                if reconnect_refresh and expected_transport_reconnect_generation != self._transport_reconnect_generation:
+                    return False
+                report_generation = self._device_report_generations.get(serial_number, 0)
 
-        if self.debug_test_mode:
-            _LOGGER.debug("load_device_state: Debug Test Mode is enabled.  Using test payload.")
-            response = self.debug_test_mode_payload.get(device.serial_number, None)
-        else:
-            response, _ = self.call_dreo_api(DREO_API_DEVICESTATE, {DEVICESN_KEY: device.serial_number})
-
-        # stash the raw return value from the devicestate api call
-        device.raw_state = response
-
-        if response and Helpers.code_check(response):
-            if DATA_KEY in response and MIXED_KEY in response[DATA_KEY]:
-                device_state = response[DATA_KEY][MIXED_KEY]
-                if expected_transport_reconnect_generation is None:
-                    device.update_state(device_state)
-                    proc_return = True
-                else:
-                    with self._transport_reconnect_lock:
-                        if expected_transport_reconnect_generation == self._transport_reconnect_generation:
-                            device.update_state(device_state)
-                            proc_return = True
-                        else:
-                            _LOGGER.debug("load_device_state: Ignoring stale reconnect snapshot for %s", device.name)
+            if self.debug_test_mode:
+                _LOGGER.debug("load_device_state: Debug Test Mode is enabled.  Using test payload.")
+                response = self.debug_test_mode_payload.get(serial_number)
             else:
-                _LOGGER.error("load_device_state: Mixed state in response not found: %s", device.name)
-        else:
-            _LOGGER.error("load_device_state: Error retrieving device state: %s", device.name)
+                response, _ = self.call_dreo_api(DREO_API_DEVICESTATE, {DEVICESN_KEY: serial_number})
 
-        self.in_process = False
+            with self._transport_reconnect_lock:
+                if reconnect_refresh and expected_transport_reconnect_generation != self._transport_reconnect_generation:
+                    return False
+                if reconnect_refresh and report_generation != self._device_report_generations.get(serial_number, 0):
+                    # Retry once so fields missing from the report can still recover.
+                    continue
 
-        return proc_return
+                device.raw_state = response
+                if not response or not Helpers.code_check(response):
+                    _LOGGER.error("load_device_state: Error retrieving device state: %s", device.name)
+                    return False
+                if DATA_KEY not in response or MIXED_KEY not in response[DATA_KEY]:
+                    _LOGGER.error("load_device_state: Mixed state in response not found: %s", device.name)
+                    return False
 
-    def login(self) -> bool:
-        """Return True if log in request succeeds."""
+                device.update_state(response[DATA_KEY][MIXED_KEY])
+                return True
+
+        _LOGGER.debug("load_device_state: Ignoring stale reconnect snapshots for %s", device.name)
+        return False
+
+    def login(self, *, raise_on_rejection: bool = False) -> bool:
+        """Return login success, optionally raising on a credential failure."""
 
         if self.debug_test_mode:
             self.enabled = True
@@ -410,38 +414,60 @@ class PyDreo:  # pylint: disable=function-redefined
 
         user_check = isinstance(self.username, str) and len(self.username) > 0
         pass_check = isinstance(self.password, str) and len(self.password) > 0
+        if raise_on_rejection and not (user_check and pass_check):
+            raise LoginRejected
         if user_check is False:
             _LOGGER.error("login: Username invalid")
             return False
         if pass_check is False:
             _LOGGER.error("login: Password invalid")
             return False
-        response, status_code = self.call_dreo_api(DREO_API_LOGIN)
+        for allow_redirect in (True, False):
+            response, status_code = self.call_dreo_api(DREO_API_LOGIN)
 
-        if response is None:
-            status_msg = f"status: {status_code}" if status_code else "no status code"
-            _LOGGER.error("login: No response from Dreo API (%s). Check network connectivity and API endpoint.", status_msg)
-            return False
+            if response is None:
+                status_msg = f"status: {status_code}" if status_code else "no status code"
+                _LOGGER.error("login: No response from Dreo API (%s). Check network connectivity and API endpoint.", status_msg)
+                return False
 
-        if Helpers.code_check(response) and DATA_KEY in response:
-            # get the region code from auth
-            auth_region = response[DATA_KEY][REGION_KEY]
+            if not Helpers.code_check(response):
+                break
+            data = response.get(DATA_KEY)
+            if not isinstance(data, dict):
+                _LOGGER.error("login: Invalid login response data")
+                return False
+            auth_region = data.get(REGION_KEY)
+            if auth_region not in (DREO_AUTH_REGION_NA, DREO_AUTH_REGION_EU):
+                _LOGGER.error("login: Missing or unsupported auth region in API response")
+                return False
             _LOGGER.info("login: Dreo Auth reports user region as: %s", auth_region)
             if auth_region != self.auth_region:
+                if not allow_redirect:
+                    _LOGGER.error("login: Dreo Auth returned a different region after retrying")
+                    return False
                 _LOGGER.info("login: Dreo Auth reports different region than current; retrying.")
                 self.auth_region = auth_region
-                return self.login()
-            else:
-                self.token = response[DATA_KEY][ACCESS_TOKEN_KEY]
-                self.enabled = True
-                _LOGGER.debug("login: Login successful")
-                return True
+                continue
+            token = data.get(ACCESS_TOKEN_KEY)
+            if not isinstance(token, str) or not token.strip():
+                _LOGGER.error("login: Missing or invalid access token in API response")
+                return False
+            self.token = token
+            self.enabled = True
+            _LOGGER.debug("login: Login successful")
+            return True
 
-        # Provide more detailed error information
         if response and isinstance(response, dict):
             error_code = response.get("code", "unknown")
-            error_msg = response.get("msg", "no message")
-            _LOGGER.error("login: Authentication failed - API returned code: %s, message: %s", error_code, error_msg)
+            error_msg = str(response.get("msg", "no message"))
+            detail = f"code: {error_code}, message: {error_msg}"
+            for credential in (self.username, self.password, Helpers.hash_password(self.password)):
+                detail = detail.replace(credential, "[redacted]")
+            _LOGGER.error("login: Authentication failed - API returned %s", detail)
+            if raise_on_rejection and status_code == 200 and (
+                error_code in (100021, "100021") or error_msg.strip().casefold() == "invalid credentials"
+            ):
+                raise LoginRejected
         else:
             _LOGGER.error("login: Error logging in with username and password - invalid response format")
         return False
@@ -452,7 +478,6 @@ class PyDreo:  # pylint: disable=function-redefined
         if not self.enabled:
             return None
 
-        self.in_process = True
         setting_value = None
         response = None
 
@@ -470,11 +495,13 @@ class PyDreo:  # pylint: disable=function-redefined
                 if DREO_API_SETTING_DATA_VALUE in data_node:
                     setting_value = data_node[DREO_API_SETTING_DATA_VALUE]
                 else:
-                    _LOGGER.error("get_device_setting: %s key not found in returned data. %s", DREO_API_SETTING_DATA_VALUE, data_node)
+                    _LOGGER.error(
+                        "get_device_setting: %s key not found in returned data. %s",
+                        DREO_API_SETTING_DATA_VALUE,
+                        Helpers.api_log_json(data_node),
+                    )
         else:
             _LOGGER.error("get_device_setting: Error retrieving device setting: %s:%s", device.name, setting.name)
-
-        self.in_process = False
 
         return setting_value
 
@@ -531,13 +558,21 @@ class PyDreo:  # pylint: disable=function-redefined
                 return response["data"]
             return None
 
+        include_remote = isinstance(device, PyDreoAirCirculator)
         catalog = _request(language)
+        if include_remote and _LOGGER.isEnabledFor(logging.DEBUG):
+            _LOGGER.debug(
+                "RGBIC effect catalog for %s status=%s response=%s",
+                device.name,
+                status_code,
+                Helpers.api_log_json(response),
+            )
         # Unknown catalog languages already receive English from Dreo. Retry only
         # after a successful API response that contains no usable effects.
-        if catalog is not None and not _rgbic_catalog_has_effects(catalog):
+        if catalog is not None and not _rgbic_catalog_has_effects(catalog, include_remote=include_remote):
             if language != "en":
                 catalog = _request("en")
-                if catalog is not None and not _rgbic_catalog_has_effects(catalog):
+                if catalog is not None and not _rgbic_catalog_has_effects(catalog, include_remote=include_remote):
                     catalog = None
             else:
                 catalog = None
@@ -546,7 +581,7 @@ class PyDreo:  # pylint: disable=function-redefined
                 "get_rgbic_effect_catalog: no usable catalog for %s status=%s response=%s",
                 device.name,
                 status_code,
-                Helpers.redactor(json.dumps(response)),
+                Helpers.api_log_json(response),
             )
             return None
         return catalog
@@ -561,6 +596,8 @@ class PyDreo:  # pylint: disable=function-redefined
         current_selected: str | None = None,
     ) -> dict | None:
         """Build one ``/api/device/rgb-effect/edit/batch`` item from a catalog entry."""
+        if effect.get("effectType") == 2:
+            return None
         layouts = json.loads(json.dumps(effect.get("layouts") or []))
         if current_selected is not None:
             for layout in layouts:
@@ -605,7 +642,7 @@ class PyDreo:  # pylint: disable=function-redefined
             )
             return None
 
-        entry = {
+        return {
             "applyToDevice": True,
             "devicesn": device.serial_number,
             "effectType": effect.get("effectType", 0),
@@ -617,9 +654,6 @@ class PyDreo:  # pylint: disable=function-redefined
                 "layouts": layouts,
             }],
         }
-        if effect.get("subRemoteEffect") is not None:
-            entry["subRemoteEffect"] = effect.get("subRemoteEffect")
-        return entry
 
     def _post_rgbic_edit_batch(self, device: PyDreoBaseDevice, payload: list) -> bool:
         """POST a prepared edit/batch payload using the existing authenticated client."""
@@ -650,7 +684,7 @@ class PyDreo:  # pylint: disable=function-redefined
             return False
 
         effect = next(
-            (item for item in (catalog.get("basicEffects") or []) if item.get("name") == effect_name),
+            (item for item in (catalog.get("basicEffects") or []) if isinstance(item, dict) and item.get("name") == effect_name),
             None,
         )
         if effect is None:
@@ -729,16 +763,14 @@ class PyDreo:  # pylint: disable=function-redefined
             (
                 item
                 for item in (catalog.get("sceneEffects") or [])
-                if item.get("name") == effect_name and item.get("effectType") == 3
+                if isinstance(item, dict)
+                and item.get("name") == effect_name
+                and item.get("effectType") == 3
             ),
             None,
         )
         if effect is None:
-            _LOGGER.warning(
-                "set_rgbic_scene_effect: scene %s not found for %s",
-                effect_name,
-                device.name,
-            )
+            _LOGGER.warning("RGBIC scene effect %s not found for %s", effect_name, device.name)
             return False
 
         entry = self._prepare_rgbic_edit_batch_entry(device, effect, effect_name=effect_name)
@@ -746,13 +778,12 @@ class PyDreo:  # pylint: disable=function-redefined
             return False
         return self._post_rgbic_edit_batch(device, [entry])
 
-    def set_device_setting(self, device: PyDreoBaseDevice, setting: DreoDeviceSetting, value: bool | int) -> None:
+    def set_device_setting(self, device: PyDreoBaseDevice, setting: DreoDeviceSetting, value: bool | int) -> bool | None:
         """Set a device setting from the API."""
         _LOGGER.debug("set_device_setting: %s(%s=%s), enabled: %s", device.name, setting, value, self.enabled)
         if not self.enabled:
             return None
 
-        self.in_process = True
         proc_return = False
         response, _ = self.call_dreo_api(
             DREO_API_SETTING_PUT, {DEVICESN_KEY: device.serial_number, DREO_API_SETTING_DATA_KEY: setting, DREO_API_SETTING_DATA_VALUE: value}
@@ -772,8 +803,6 @@ class PyDreo:  # pylint: disable=function-redefined
                 )
         else:
             _LOGGER.error("set_device_setting: Error setting device setting - %s(%s=%s), enabled: %s", device.name, setting, value, self.enabled)
-
-        self.in_process = False
 
         return proc_return
 
@@ -812,20 +841,29 @@ class PyDreo:  # pylint: disable=function-redefined
 
         return response, status_code
 
-    def _re_login(self) -> bool:
+    def _re_login(self, *, raise_on_rejection: bool = False) -> bool:
         """Re-authenticate to refresh the token. Updates transport if running."""
-        _LOGGER.info("_re_login: Attempting to refresh authentication token")
-        old_token = self.token
-        # Clear token so login() performs a real authentication
-        self.token = None
-        if self.login():
-            _LOGGER.info("_re_login: Re-login successful, token refreshed")
-            # Update the WebSocket transport with the new token
-            if not self.debug_test_mode and self.token != old_token:
-                self._transport.update_token(self.token)
-            return True
-        _LOGGER.error("_re_login: Re-login failed")
-        return False
+        # REST calls and the WebSocket worker can both trigger re-login.
+        with self._re_login_lock:
+            _LOGGER.info("_re_login: Attempting to refresh authentication token")
+            old_token = self.token
+            # Clear token so login() performs a real authentication
+            self.token = None
+            refreshed = False
+            try:
+                refreshed = self.login(raise_on_rejection=True) if raise_on_rejection else self.login()
+            finally:
+                if not refreshed:
+                    self.token = old_token
+            if refreshed:
+                _LOGGER.info("_re_login: Re-login successful, token refreshed")
+                # Update the WebSocket transport with the new token
+                if not self.debug_test_mode and self.token != old_token:
+                    self._transport.update_token(self.token)
+                return True
+            log = _LOGGER.debug if raise_on_rejection else _LOGGER.error
+            log("_re_login: Re-login failed")
+            return False
 
     def set_schedule_call_later(self, schedule_call_later: ScheduleCallLater | None) -> None:
         """Install a host delayed-call scheduler (e.g. HA ``async_call_later``).
@@ -877,20 +915,22 @@ class PyDreo:  # pylint: disable=function-redefined
             self._transport.start_transport(self.api_server_region, self.token)
 
     def _transport_reconnected(self) -> None:
-        """Refresh RGBIC state after an established WebSocket reconnects."""
-        devices = [
-            device for device in self.devices
+        """Refresh device state after an established WebSocket reconnects."""
+        devices = list(self.devices)
+        rgbic_devices = {
+            device for device in devices
             if isinstance(device, PyDreoAirPurifier) and device.device_definition.supports_rgbic_mode_light
-        ]
+        }
         with self._transport_reconnect_lock:
             self._transport_reconnect_generation += 1
             reconnect_generation = self._transport_reconnect_generation
-            for device in devices:
+            for device in rgbic_devices:
                 device.handle_websocket_reconnect()
         if not devices:
             return
 
         def _refresh() -> None:
+            # Run one device at a time using the existing REST request timeout.
             for device in devices:
                 if reconnect_generation != self._transport_reconnect_generation:
                     return
@@ -901,19 +941,26 @@ class PyDreo:  # pylint: disable=function-redefined
                     )
                     if reconnect_generation != self._transport_reconnect_generation:
                         return
-                    catalog_applied = device.fetch_rgbic_catalog()
-                    if state_applied or catalog_applied:
-                        device._do_callbacks()
-                except Exception:  # pylint: disable=broad-except
-                    _LOGGER.exception(
-                        "_transport_reconnected: RGBIC state refresh failed for %s",
+                    catalog_applied = False
+                    try:
+                        if device in rgbic_devices:
+                            catalog_applied = device.fetch_rgbic_catalog()
+                    finally:
+                        if (state_applied or catalog_applied) and (
+                            reconnect_generation == self._transport_reconnect_generation
+                        ):
+                            device._do_callbacks()
+                except Exception as error:
+                    _LOGGER.warning(
+                        "_transport_reconnected: State refresh failed for %s (%s)",
                         device.name,
+                        type(error).__name__,
                     )
 
         try:
             self.schedule_call_later(0, _refresh)
-        except Exception:  # pylint: disable=broad-except
-            _LOGGER.exception("_transport_reconnected: Could not schedule RGBIC state refresh")
+        except Exception as error:
+            _LOGGER.warning("_transport_reconnected: Could not schedule state refresh (%s)", type(error).__name__)
 
     def stop_transport(self) -> None:
         """Close down the transport socket and dispose device resources."""
@@ -924,7 +971,7 @@ class PyDreo:  # pylint: disable=function-redefined
         for device in list(self.devices):
             try:
                 device.dispose()
-            except Exception as ex:  # pylint: disable=broad-except
+            except Exception as ex:
                 # Teardown must continue even if one device fails to dispose.
                 _LOGGER.debug("stop_transport: dispose failed for %s: %s", device, ex)
         if not self.debug_test_mode:
@@ -935,7 +982,8 @@ class PyDreo:  # pylint: disable=function-redefined
         self._transport.testonly_interrupt_transport()
 
     def _transport_consume_message(self, message):
-        _LOGGER.debug("_transport_consume_message: %s", message)
+        if _LOGGER.isEnabledFor(logging.DEBUG):
+            _LOGGER.debug("_transport_consume_message: %s", Helpers.api_log_json(message))
 
         message_device_sn = message.get("devicesn")
         message_method = message.get("method")
@@ -944,28 +992,28 @@ class PyDreo:  # pylint: disable=function-redefined
         # Check for command acknowledgment (pass reported params for matching)
         self._handle_command_ack(message_device_sn, message_method, message_reported)
 
-        # Existing device update handling
-        if message_device_sn in self._device_list_by_sn:
-            if message_method == _DEVICE_OFFLINE_METHOD:
-                self._device_list_by_sn[message_device_sn].set_connected(False)
-                return
-            if message_method == _DEVICE_ONLINE_METHOD:
-                # The snapshot doesn't necessarily include "connected", so mark it explicitly.
-                self._device_list_by_sn[message_device_sn].set_connected(True, notify=False)
-            if message_method is not None and message_method not in _STATE_METHOD_NAMES:
-                # control-reply (and any other non-state method) feeds the ack
-                # machinery above but must never be applied as device state.
-                _LOGGER.debug("_transport_consume_message: %s is not a state method; not applying as state", message_method)
-                return
-            device = self._device_list_by_sn[message_device_sn]
-            device.handle_server_update_base(message)
-        else:
-            # Message is to an unknown device, log it out just in case...
-            _LOGGER.debug(
-                "_transport_consume_message: Received message for unknown or unsupported device. SN: %s",
-                message_device_sn,
+        device = self._device_list_by_sn.get(message_device_sn)
+        if device is None:
+            _LOGGER.debug("_transport_consume_message: Received message for unknown or unsupported device")
+            return
+
+        if message_method not in (None, _DEVICE_OFFLINE_METHOD) and message_method not in _STATE_METHOD_NAMES:
+            # Control replies feed the ack machinery above without applying device state.
+            _LOGGER.debug("_transport_consume_message: %s is not a state method; not applying as state", message_method)
+            return
+
+        with self._transport_reconnect_lock:
+            self._device_report_generations[message_device_sn] = (
+                self._device_report_generations.get(message_device_sn, 0) + 1
             )
-            _LOGGER.debug("_transport_consume_message: Message: %s", message)
+
+        if message_method == _DEVICE_OFFLINE_METHOD:
+            device.set_connected(False)
+            return
+        if message_method == _DEVICE_ONLINE_METHOD:
+            # The snapshot doesn't necessarily include "connected", so mark it explicitly.
+            device.set_connected(True, notify=False)
+        device.handle_server_update_base(message)
 
     def send_command(self, device: PyDreoBaseDevice, params) -> None:
         """Send a command to Dreo servers via the WebSocket."""
@@ -985,14 +1033,14 @@ class PyDreo:  # pylint: disable=function-redefined
 
             if attempt > 0:
                 _LOGGER.info("send_command: Retry %d for %s: %s", attempt, device.name, params)
-            else:
-                _LOGGER.debug("send_command: %s", content)
+            elif _LOGGER.isEnabledFor(logging.DEBUG):
+                _LOGGER.debug("send_command: %s", Helpers.api_log_json(full_params))
 
             self._reserve_command_slot(device.serial_number, params)
 
             try:
                 self._transport.send_message(content)
-            except Exception:  # pylint: disable=broad-except
+            except Exception:
                 self._release_command_slot()
                 raise
 
@@ -1012,16 +1060,16 @@ class PyDreo:  # pylint: disable=function-redefined
 
     def _reserve_command_slot(self, device_sn: str, params: dict) -> None:
         """Wait until no other command is in-flight, then reserve slot."""
-        _LOGGER.debug("_reserve_command_slot: Waiting for slot, pending=%s", self._pending_command_device)
+        _LOGGER.debug("_reserve_command_slot: Waiting for slot")
         with self._command_condition:
             while self._pending_command_device is not None:
-                _LOGGER.debug("_reserve_command_slot: Slot busy (pending=%s), waiting...", self._pending_command_device)
+                _LOGGER.debug("_reserve_command_slot: Slot busy, waiting...")
                 self._command_condition.wait()
             self._pending_command_device = device_sn
             self._pending_command_params = params
             self._ack_received = False
             self._command_rejection = None
-            _LOGGER.debug("_reserve_command_slot: Acquired slot for %s with params %s", device_sn, params)
+            _LOGGER.debug("_reserve_command_slot: Acquired slot")
 
     def _release_command_slot(self) -> None:
         """Release command slot after error."""
@@ -1059,16 +1107,16 @@ class PyDreo:  # pylint: disable=function-redefined
         """
         if device_sn is None or method not in _ACK_METHOD_NAMES:
             return
-        _LOGGER.debug("_handle_command_ack: Got %s for %s, pending=%s, reported=%s", method, device_sn, self._pending_command_device, reported)
         with self._command_condition:
             if self._pending_command_device != device_sn:
-                _LOGGER.debug("_handle_command_ack: Ignoring, pending device is %s", self._pending_command_device)
+                _LOGGER.debug("_handle_command_ack: Ignoring %s for a device without a pending command", method)
                 return
             # Accept any control-reply/control-report for the correct device as an ACK.
             # A reply carrying error_code is still an answer (stop waiting), but a rejection.
             if isinstance(reported, dict) and "error_code" in reported:
                 self._command_rejection = (reported.get("error_code"), reported.get("error_msg"))
-            _LOGGER.debug("_handle_command_ack: Signaling ack for %s, reported=%s", device_sn, reported)
+            if _LOGGER.isEnabledFor(logging.DEBUG):
+                _LOGGER.debug("_handle_command_ack: Signaling ack for %s, reported=%s", method, Helpers.api_log_json(reported))
             self._ack_received = True
             self._command_condition.notify_all()
 

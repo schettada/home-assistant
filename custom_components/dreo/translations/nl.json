@@ -11,13 +11,22 @@
         "data_description": {
           "region": "Kies de Dreo-cloudregio voor je account. Automatische detectie werkt voor de meeste gebruikers."
         }
+      },
+      "reauth_confirm": {
+        "title": "Voer je nieuwe Dreo-wachtwoord in",
+        "data": {
+          "password": "Wachtwoord"
+        }
       }
     },
     "error": {
-      "invalid_auth": "Verificatie mislukt."
+      "invalid_auth": "Verificatie mislukt.",
+      "cannot_connect": "Verbinding met Dreo mislukt."
     },
     "abort": {
-      "single_instance_allowed": "Er is slechts één instantie toegestaan."
+      "single_instance_allowed": "Er is slechts één instantie toegestaan.",
+      "already_configured": "Dit account is al geconfigureerd.",
+      "reauth_successful": "Opnieuw verifiëren is gelukt."
     }
   },
   "options": {
@@ -154,6 +163,9 @@
       "display_auto_off": {
         "name": "Display automatisch uit"
       },
+      "ambient_light": {
+        "name": "Sfeerverlichting"
+      },
       "panel_sound": {
         "name": "Paneelgeluid"
       },
@@ -248,6 +260,9 @@
       },
       "pm25": {
         "name": "PM2.5"
+      },
+      "air_quality_level": {
+        "name": "Luchtkwaliteitsniveau"
       },
       "water": {
         "name": "Waterniveau",

@@ -31,6 +31,7 @@ from .helpers import Helpers
 
 
 from .pydreobasedevice import PyDreoBaseDevice
+from .controls import controls_conf, numeric_modes
 from .models import DreoDeviceDetails
 
 _LOGGER = logging.getLogger(__name__)
@@ -72,18 +73,14 @@ class PyDreoHumidifier(PyDreoBaseDevice):
         """Initialize air conditioner devices."""
         super().__init__(device_definition, details, dreo)
 
-        self._modes = device_definition.preset_modes
-        if self._modes is None:
-            self._modes = self.parse_modes(details)
+        self._modes = self.parse_modes(details)
 
         self._target_humidity_min = 30
         self._target_humidity_max = 90
-        controls_conf = details.get("controlsConf", None)
-        if controls_conf:
-            hum_range = controls_conf.get("humRange", None)
-            if hum_range:
-                self._target_humidity_min = hum_range.get("controlMin", 30)
-                self._target_humidity_max = hum_range.get("controlMax", 90)
+        hum_range = controls_conf(details).get("humRange")
+        if isinstance(hum_range, dict):
+            self._target_humidity_min = hum_range.get("controlMin", 30)
+            self._target_humidity_max = hum_range.get("controlMax", 90)
 
         self._mode = None
         self._mute_on = None
@@ -113,26 +110,9 @@ class PyDreoHumidifier(PyDreoBaseDevice):
         self._atm_color = None    # atmcolor (int): 24-bit packed RGB
         self._atm_brightness = None  # atmbri (int): brightness level
 
-    def parse_modes(self, details: Dict[str, list]) -> tuple[str, int]:
-        """Parse the preset modes from the details."""
-        modes = []
-        controls_conf = details.get("controlsConf", None)
-        if controls_conf is not None:
-            schedule = controls_conf.get("schedule", None)
-            if schedule is not None:
-                modes_node = schedule.get("modes", None)
-                if modes_node is not None:
-                    for mode_item in modes_node:
-                        text = self.get_mode_string(mode_item.get("title", None))
-                        value = mode_item.get("value", None)
-                        modes.append((text, value))
-
-        modes.sort(key=lambda tup: tup[1])  # sorts in place
-        if len(modes) == 0:
-            _LOGGER.debug("parse_modes: No preset modes detected")
-            modes = None
-        _LOGGER.debug("parse_modes: Detected preset modes - %s", modes)
-        return modes
+    def parse_modes(self, details: dict) -> list[tuple[str, int]] | None:
+        """Parse numeric presets from the device controls."""
+        return numeric_modes(details, self.device_definition.preset_modes)
 
     @property
     def is_on(self):
@@ -599,7 +579,6 @@ class PyDreoHumidifier(PyDreoBaseDevice):
         """Process the state dictionary from the REST API."""
         super().update_state(state)  # handles _is_on
 
-        _LOGGER.debug("update_state: %s - %s", self.name, state)
         self._mode = self.get_state_update_value(state, MODE_KEY)
         self._mute_on = self.get_state_update_value(state, MUTEON_KEY)
         self._humidity = self.get_state_update_value(state, HUMIDITY_KEY)
@@ -629,7 +608,8 @@ class PyDreoHumidifier(PyDreoBaseDevice):
 
     def handle_server_update(self, message):
         """Process a websocket update"""
-        _LOGGER.debug("handle_server_update: handle_server_update(%s): %s", self.name, message)
+        if _LOGGER.isEnabledFor(logging.DEBUG):
+            _LOGGER.debug("handle_server_update: %s received %s", self.name, Helpers.api_log_json(message))
 
         val_poweron = self.get_server_update_key_value(message, POWERON_KEY)
         if isinstance(val_poweron, bool):

@@ -40,11 +40,13 @@ from .constant import (
     FANON_KEY,
     POWERON_KEY,
     RGBEFFECTID_KEY,
+    RGBPRESETSEL_KEY,
 )
 
 from .commandoutbox import OutboxTiming
 from .helpers import Helpers
 from .pydreofanbase import PyDreoFanBase
+from .controls import controls_conf, numeric_modes
 from .models import DreoDeviceDetails
 
 _LOGGER = logging.getLogger(__name__)
@@ -168,6 +170,11 @@ class PyDreoAirCirculator(PyDreoFanBase):
         self._atm_color: int = None
         self._atm_mode: int = None
         self._has_rgbic_atmosphere_light = False
+        self._rgbic_effect_id: str | None = None
+        self._rgbic_remote_slot: int | None = None
+        self._rgbic_remote_effects_by_slot: dict[int, tuple[str, str, str]] = {}
+        self._rgbic_effect_types_by_name: dict[str, int] = {}
+        self._rgbic_effect_names_by_id: dict[str, str] = {}
         self._rgbic_fan_on: bool | None = None
         self._atm_brightness_range: tuple[int, int] = (1, 5)
         if device_definition.device_ranges is not None and "atm_brightness_range" in device_definition.device_ranges:
@@ -274,56 +281,26 @@ class PyDreoAirCirculator(PyDreoFanBase):
     @staticmethod
     def parse_swing_angle_range(details: Dict[str, list], direction: str) -> tuple[int, int] | None:
         """Parse the swing angle range from the details."""
-        controls_conf = details.get("controlsConf", None)
-        if controls_conf is None:
-            return None
-
-        swing_angle = controls_conf.get("swingAngle", None)
-        if swing_angle is None:
+        swing_angle = controls_conf(details).get("swingAngle")
+        if not isinstance(swing_angle, dict):
             _LOGGER.debug("get_angle_range: no swing angle detected")
             return None
 
         fixed_angle = swing_angle.get("fixedAngle", None)
-        if fixed_angle is None:
+        if not isinstance(fixed_angle, dict):
             _LOGGER.debug("get_angle_range: no fixed angle detected")
             return None
 
         angle = fixed_angle.get(direction + "Angle", None)
         zero_angle = fixed_angle.get(direction + "ZeroAngle", None)
-        if angle is None or zero_angle is None:
+        if type(angle) is not int or type(zero_angle) is not int:
             return None
 
         return -zero_angle, angle - zero_angle
 
-    def parse_preset_modes(self, details: Dict[str, list]) -> tuple[str, int]:
-        """Parse the preset modes from the details."""
-        preset_modes = []
-        controls_conf = details.get("controlsConf", None)
-        if controls_conf is not None:
-            control = controls_conf.get("control", None)
-            if control is not None:
-                for control_item in control:
-                    if control_item.get("type", None) == "Mode":
-                        for mode_item in control_item.get("items", None):
-                            text = self.get_mode_string(mode_item.get("text", None))
-                            value = mode_item.get("value", None)
-                            preset_modes.append((text, value))
-            schedule = controls_conf.get("schedule", None)
-            if schedule is not None:
-                modes = schedule.get("modes", None)
-                if modes is not None:
-                    for mode_item in modes:
-                        text = self.get_mode_string(mode_item.get("title", None))
-                        value = mode_item.get("value", None)
-                        if (text, value) not in preset_modes:
-                            preset_modes.append((text, value))
-
-        preset_modes.sort(key=lambda tup: tup[1])  # sorts in place
-        if len(preset_modes) == 0:
-            _LOGGER.debug("parse_preset_modes: No preset modes detected")
-            preset_modes = None
-        _LOGGER.debug("parse_preset_modes: Detected preset modes - %s", preset_modes)
-        return preset_modes
+    def parse_preset_modes(self, details: dict) -> list[tuple[str, int]] | None:
+        """Parse numeric presets from the device controls."""
+        return numeric_modes(details, self.device_definition.preset_modes)
 
     @property
     def horizontal_angle_range(self):
@@ -649,7 +626,7 @@ class PyDreoAirCirculator(PyDreoFanBase):
             self._fixed_conf_cancel = None
             try:
                 cancel()
-            except Exception as ex:  # pylint: disable=broad-except
+            except Exception as ex:
                 # Cleanup path: cancel may race unload/loop close; never raise here.
                 _LOGGER.debug(
                     "_cancel_fixed_conf_timer_locked: cancel failed (%s): %s",
@@ -735,6 +712,7 @@ class PyDreoAirCirculator(PyDreoFanBase):
                 self._cancel_fixed_conf_timer_locked()
                 self._clear_in_flight_fixed_conf()
                 _LOGGER.debug("dispose: cancelled fixedconf settle for %s", self.name)
+        super().dispose()
         self._notify_fixed_conf_ui()
 
     def _clear_in_flight_fixed_conf(self) -> bool:
@@ -1110,6 +1088,92 @@ class PyDreoAirCirculator(PyDreoFanBase):
             return None
         return self.vertical_angle_range
 
+    def fetch_rgbic_catalog(self) -> bool:
+        """Load the effect names and types advertised by this light's catalog."""
+        if not self._has_rgbic_atmosphere_light:
+            return False
+        try:
+            catalog = self._dreo.get_rgbic_effect_catalog(self)
+        except Exception:
+            _LOGGER.warning("Unable to load RGBIC effects for %s; using brightness only", self.name, exc_info=True)
+            return False
+
+        effect_types_by_name = {}
+        names_by_id = {}
+        remote_names_by_reference = {}
+        remote_effects_by_slot = {}
+        for section, effect_type in (("basicEffects", 0), ("sceneEffects", 3), ("remoteEffects", 2)):
+            entries = (catalog or {}).get(section)
+            if not isinstance(entries, list):
+                continue
+            for slot, entry in enumerate(entries, start=1):
+                if (
+                    not isinstance(entry, dict)
+                    or entry.get("effectType") != effect_type
+                    or not isinstance(entry.get("name"), str)
+                    or not entry["name"]
+                    or not entry.get("id")
+                    or not entry.get("referencedId")
+                ):
+                    continue
+                record_id = str(entry["id"])
+                if effect_type == 2:
+                    # One-based slots follow catalog order. Keep this mapping
+                    # for reports from the device; preset writes are unsupported.
+                    reference_id = str(entry["referencedId"])
+                    remote_effects_by_slot[slot] = (entry["name"], record_id, reference_id)
+                    remote_names_by_reference[reference_id] = entry["name"]
+                else:
+                    effect_types_by_name.setdefault(entry["name"], effect_type)
+                names_by_id[record_id] = entry["name"]
+
+        with self._lock:
+            self._rgbic_effect_types_by_name = effect_types_by_name
+            self._rgbic_effect_names_by_id = remote_names_by_reference | names_by_id
+            self._rgbic_remote_effects_by_slot = remote_effects_by_slot
+        if not effect_types_by_name:
+            _LOGGER.warning("No usable RGBIC effects for %s; using brightness only", self.name)
+        return bool(effect_types_by_name)
+
+    @property
+    def rgbic_effect_names(self) -> list[str]:
+        """Return the selectable catalog names."""
+        return list(self._rgbic_effect_types_by_name)
+
+    @property
+    def rgbic_effect_name(self) -> str | None:
+        """Return the name corresponding to the latest device effect report."""
+        with self._lock:
+            preset = self._rgbic_remote_effects_by_slot.get(self._rgbic_remote_slot)
+            if preset is not None:
+                name, record_id, reference_id = preset
+                if self._rgbic_effect_id in (None, record_id, reference_id):
+                    return name
+            return self._rgbic_effect_names_by_id.get(self._rgbic_effect_id)
+
+    def _update_rgbic_effect_state(self, effect_id, remote_slot) -> None:
+        """Track effect ID reports and slot-only reports from the device."""
+        with self._lock:
+            if type(remote_slot) is int:
+                # The IR remote may report the new slot before its effect ID.
+                self._rgbic_remote_slot = remote_slot
+                self._rgbic_effect_id = None
+            if effect_id is not None:
+                self._rgbic_effect_id = str(effect_id)
+
+    def set_rgbic_effect(self, effect_name: str, *, wake_light: bool = True) -> None:
+        """Apply a catalog effect after waking the atmosphere light."""
+        effect_type = self._rgbic_effect_types_by_name.get(effect_name)
+        if effect_type is None:
+            return
+
+        setter = self._dreo.set_rgbic_scene_effect if effect_type == 3 else self._dreo.set_rgbic_effect
+        self._schedule_rgbic_effect(
+            effect_name,
+            lambda: setter(self, effect_name),
+            wake=(lambda: setattr(self, "atm_light_on", True)) if wake_light else None,
+        )
+
     @property
     def atm_light_on(self) -> bool | None:
         """Returns True if the atmosphere light is on, False otherwise."""
@@ -1192,7 +1256,7 @@ class PyDreoAirCirculator(PyDreoFanBase):
         """Check if this air circulator supports a specific feature."""
         if feature == "atm_light":
             return self._atm_light_on is not None
-        if feature == "atm_rgbic_brightness_only":
+        if feature == "rgbic_effect_api":
             return self._has_rgbic_atmosphere_light
         if feature == "angle_preset":
             return self._fixed_conf is not None
@@ -1377,17 +1441,19 @@ class PyDreoAirCirculator(PyDreoFanBase):
         self._atm_brightness = self.get_state_update_value(state, ATMBRI_KEY)
         self._atm_color = self.get_state_update_value(state, ATMCOLOR_KEY)
         self._atm_mode = self.get_state_update_value(state, ATMMODE_KEY)
+        effect_id = self.get_state_update_value(state, RGBEFFECTID_KEY)
         # Detect the 1–100 revision from its reported controls, even at low brightness.
         if (
             self.device_definition.supports_rgbic_atmosphere_light
             and isinstance(self._atm_light_on, bool)
             and type(self._atm_brightness) is int
             and self._atm_color is None
-            and self.get_state_update_value(state, RGBEFFECTID_KEY)
+            and effect_id
         ):
             self._has_rgbic_atmosphere_light = True
         if self._has_rgbic_atmosphere_light:
             self._rgbic_fan_on = self.get_state_update_value(state, FANON_KEY)
+            self._update_rgbic_effect_state(effect_id, self.get_state_update_value(state, RGBPRESETSEL_KEY))
 
         self._display_light = self.get_state_update_value(state, LIGHTON_KEY)
 
@@ -1483,6 +1549,8 @@ class PyDreoAirCirculator(PyDreoFanBase):
         if isinstance(val_atm_on, bool):
             self._atm_light_on = val_atm_on
         if self._has_rgbic_atmosphere_light:
+            effect_id = self.get_server_update_key_value(message, RGBEFFECTID_KEY)
+            self._update_rgbic_effect_state(effect_id, self.get_server_update_key_value(message, RGBPRESETSEL_KEY))
             val_fan_on = self.get_server_update_key_value(message, FANON_KEY)
             if isinstance(val_fan_on, bool):
                 self._rgbic_fan_on = val_fan_on

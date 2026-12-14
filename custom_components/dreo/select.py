@@ -1,9 +1,4 @@
 """Support Select entities for some Dreo devices."""
-# Suppress warnings about DataClass constructors
-# pylint: disable=E1123
-
-# Suppress warnings about unused function arguments
-# pylint: disable=W0613
 
 from __future__ import annotations
 
@@ -11,13 +6,11 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 import logging
 
-from .haimports import *  # pylint: disable=W0401,W0614
+from .haimports import *
 from .dreobasedevice import DreoBaseDeviceHA
-from .pydreo import PyDreo
 from .pydreo.pydreobasedevice import PyDreoBaseDevice
 from .pydreo.constant import DreoDeviceType, HEATER_AXIS_HORIZONTAL_SPANS, HEATER_AXIS_VERTICAL_SPANS
 
-from .const import DOMAIN, PYDREO_MANAGER
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -130,8 +123,8 @@ async def async_setup_entry(
     """Set up the Dreo Select platform."""
     _LOGGER.info("Starting Dreo Select Platform")
 
-    pydreo_manager: PyDreo = hass.data[DOMAIN][PYDREO_MANAGER]
-    async_add_entities(get_entries(pydreo_manager.devices))
+    devices = config_entry.runtime_data.devices
+    async_add_entities(get_entries(devices))
 
 
 class DreoSelectHA(DreoBaseDeviceHA, SelectEntity):

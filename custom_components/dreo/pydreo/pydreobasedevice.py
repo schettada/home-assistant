@@ -3,20 +3,23 @@
 import threading
 import logging
 import time
+from collections.abc import Callable, Iterator
 from typing import Dict
 from typing import TYPE_CHECKING
 
 from .commandoutbox import CommandOutbox, OutboxTiming
 from .constant import (
+    DreoDeviceType,
     REPORTED_KEY,
     POWERON_KEY,
     CONNECTED_KEY,
     STATE_KEY,
-    PRESET_MODE_STRINGS,
     TIMERON_KEY,
     TIMEROFF_KEY,
     TIMER_MAX_MINUTES,
 )
+from .controls import controls_conf, objects, preference_toggles
+from .helpers import Helpers
 from .models import DreoDeviceDetails
 
 if TYPE_CHECKING:
@@ -64,7 +67,8 @@ class PyDreoBaseDevice:
         self._series = details.get("series", None)
         self._series_name = details.get("seriesName", None)
         self._color = details.get("color", None)
-        # self._temperatureUnit = details['controlsConf']['preference']
+        self._preference_toggles = preference_toggles(details) if device_definition.device_type != DreoDeviceType.UNKNOWN else {}
+        self._preference_states: dict[str, bool] = {}
 
         self._dreo = dreo
         self._is_on = False
@@ -77,6 +81,9 @@ class PyDreoBaseDevice:
         self.raw_state = None
         self._attr_cbs = []
         self._lock = threading.Lock()
+        self._rgbic_effect_cancel: Callable[[], None] | None = None
+        self._rgbic_effect_generation = 0
+        self._rgbic_effect_disposed = False
 
         self._outbox = CommandOutbox(
             name=self._name,
@@ -92,7 +99,7 @@ class PyDreoBaseDevice:
 
     def __repr__(self):
         # Representation string of object.
-        return f"<{self.__class__.__name__}:{self._sn}:{self._name}>"
+        return f"<{self.__class__.__name__}:{self._name}>"
 
     def get_server_update_key_value(self, message: dict, key: str):
         """Helper method to get values from a WebSocket update in a safe way."""
@@ -101,7 +108,7 @@ class PyDreoBaseDevice:
 
             if (reported is not None) and (key in reported):
                 value = reported[key]
-                _LOGGER.info("report_value: %s reported: %s", key, value)
+                _LOGGER.debug("report_value: %s reported: %s", key, value)
                 return value
 
         return None
@@ -109,17 +116,21 @@ class PyDreoBaseDevice:
     def is_preference_supported(self, preference_type: str, details: dict) -> bool:
         """Check if a preference type is supported."""
         _LOGGER.debug("is_preference_supported: Checking for preference type %s", preference_type)
-        controls_conf = details.get("controlsConf", None)
-        if controls_conf is not None:
-            preferences = controls_conf.get("preference", None)
-            if preferences is not None:
-                for preference in preferences:
-                    if preference.get("type", None) == preference_type:
-                        _LOGGER.debug("is_preference_supported: Found preference type %s", preference_type)
-                        return True
+        return any(item.get("type") == preference_type for item in objects(controls_conf(details).get("preference")))
 
-        _LOGGER.debug("is_preference_supported: Preference type %s not found", preference_type)
-        return False
+    def preference_switches(self) -> Iterator[tuple[str, str]]:
+        """Only REST-confirmed boolean preferences can create entities."""
+        for cmd in self._preference_states:
+            yield self._preference_toggles[cmd]["key"], cmd
+
+    def preference_enabled(self, cmd: str) -> bool:
+        """Translate a raw device flag into the advertised switch polarity."""
+        return self._preference_states[cmd] != self._preference_toggles[cmd]["reverse"]
+
+    def set_preference(self, cmd: str, enabled: bool) -> None:
+        """Use the same polarity for writes and reads."""
+        if self.preference_enabled(cmd) != enabled:
+            self._send_command(cmd, enabled != self._preference_toggles[cmd]["reverse"])
 
     def get_setting(self, dreo: "PyDreo", setting_name: str, default_value: any) -> any:
         """Get the value of a preference."""
@@ -132,18 +143,15 @@ class PyDreoBaseDevice:
         _LOGGER.debug("get_setting: %s -> %s", setting_name, setting_val)
         return setting_val
 
-    def get_mode_string(self, mode_id: str) -> str:
-        """Get the mode string from the device definition."""
-        if mode_id in PRESET_MODE_STRINGS:
-            text = PRESET_MODE_STRINGS[mode_id]
-        else:
-            text = mode_id
-
-        return text
-
     def handle_server_update_base(self, message):
         """Initial method called when we get a WebSocket message."""
-        _LOGGER.debug("handle_server_update_base: {%s}: got {%s} message **", self.name, message)
+        if _LOGGER.isEnabledFor(logging.DEBUG):
+            _LOGGER.debug("handle_server_update_base: %s received %s", self.name, Helpers.api_log_json(message))
+
+        for cmd in tuple(self._preference_states):
+            value = self.get_server_update_key_value(message, cmd)
+            if isinstance(value, bool):
+                self._preference_states[cmd] = value
 
         val_connected = self.get_server_update_key_value(message, CONNECTED_KEY)
         if isinstance(val_connected, bool):
@@ -253,7 +261,18 @@ class PyDreoBaseDevice:
 
     def update_state(self, state: dict):
         """Process the state dictionary from the REST API."""
-        _LOGGER.debug("update_state: %s", state)
+        if _LOGGER.isEnabledFor(logging.DEBUG):
+            _LOGGER.debug("update_state: %s", Helpers.api_log_json(state))
+
+        for cmd in self._preference_toggles:
+            # Leave leveled and RGBIC lights to the dedicated light platform.
+            if cmd == "rgbalwayson" and (
+                "rgblevel" in state or self.device_definition.ambient_light_levels or self.device_definition.supports_rgbic_mode_light
+            ):
+                continue
+            value = self.get_state_update_value(state, cmd)
+            if isinstance(value, bool):
+                self._preference_states[cmd] = value
 
         # TODO: Inconsistent placement of POWERON between BaseDevice and Fan for State/WebSocket
         self._is_on = self.get_state_update_value(state, POWERON_KEY)
@@ -306,6 +325,68 @@ class PyDreoBaseDevice:
             return
         self._send_command(command_key, {"ts": int(time.time()), "du": value})
 
+    def _cancel_pending_rgbic_effect_locked(self) -> None:
+        """Cancel pending RGBIC effect work. Caller must hold ``_lock``."""
+        self._rgbic_effect_generation += 1
+        if self._rgbic_effect_cancel is None:
+            return
+        try:
+            self._rgbic_effect_cancel()
+        except Exception as ex:
+            _LOGGER.debug("RGBIC effect cancel failed for %s: %s", self.name, ex)
+        self._rgbic_effect_cancel = None
+
+    def cancel_pending_rgbic_effect(self) -> None:
+        """Cancel an RGBIC effect that has not yet reached the REST API."""
+        with self._lock:
+            self._cancel_pending_rgbic_effect_locked()
+
+    def _schedule_rgbic_effect(
+        self,
+        effect_name: str,
+        apply: Callable[[], bool],
+        *,
+        wake: Callable[[], None] | None = None,
+        on_success: Callable[[], None] | None = None,
+    ) -> None:
+        """Wake the light and delay the effect command until it is ready."""
+        with self._lock:
+            if self._rgbic_effect_disposed:
+                return
+            self._cancel_pending_rgbic_effect_locked()
+            generation = self._rgbic_effect_generation
+
+        if wake is not None:
+            wake()
+
+        def apply_after_wake() -> None:
+            with self._lock:
+                if generation != self._rgbic_effect_generation:
+                    return
+                self._rgbic_effect_cancel = None
+            try:
+                success = apply()
+            except Exception:
+                _LOGGER.exception("set_rgbic_effect: Failed to apply %s on %s", effect_name, self.name)
+                return
+            if not success:
+                _LOGGER.warning("set_rgbic_effect: Unable to apply %s on %s", effect_name, self.name)
+                return
+            if on_success is not None:
+                with self._lock:
+                    if generation != self._rgbic_effect_generation:
+                        return
+                    on_success()
+                self._do_callbacks()
+
+        # The Dreo app waits about 600 ms after enabling the light.
+        cancel = self._dreo.schedule_call_later(0.6, apply_after_wake)
+        with self._lock:
+            if generation == self._rgbic_effect_generation:
+                self._rgbic_effect_cancel = cancel
+            else:
+                cancel()
+
     def dispose(self) -> None:
         """Release device-owned resources (timers, workers, etc.).
 
@@ -316,6 +397,9 @@ class PyDreoBaseDevice:
         Drops any batched-but-unsent commands so no outbox timer fires against a
         torn-down connection; subclasses that override must call super().
         """
+        with self._lock:
+            self._rgbic_effect_disposed = True
+            self._cancel_pending_rgbic_effect_locked()
         self._outbox.cancel()
 
     def add_attr_callback(self, cb):
@@ -332,7 +416,7 @@ class PyDreoBaseDevice:
         for cb in cbs:
             try:
                 cb()
-            except Exception as ex:  # pylint: disable=broad-except
+            except Exception as ex:
                 _LOGGER.error("_do_callbacks: Callback %s raised: %s", cb, ex)
 
     @property

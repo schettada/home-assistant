@@ -6,6 +6,7 @@ import time
 from typing import TYPE_CHECKING, Dict, NamedTuple
 
 from .constant import (
+    AIR_QUALITY_LEVEL_KEY,
     LIFETIME_KEY,
     PURIFYON_KEY,
     RGB_ALWAYS_ON,
@@ -16,6 +17,7 @@ from .constant import (
     RGBON_KEY,
 )
 from .pydreofanbase import PyDreoFanBase
+from .controls import objects, purifier_modes, speed_limits
 from .models import DreoDeviceDetails
 
 _LOGGER = logging.getLogger(__name__)
@@ -62,6 +64,8 @@ class PyDreoAirPurifier(PyDreoFanBase):
         self._purify_on: bool | None = None
         self._ambient_light_on: bool | None = None
         self._ambient_light_level: int | None = None
+        # Device-computed air quality level ("aq", 1-4); drives the app's air quality color and the AQ light ring.
+        self._air_quality_level: int | None = None
         # RGBIC mode-based ambient light (brightness values physically observed: 30, 50, 70, and 100).
         self._rgbon: bool | None = None
         self._rgbbri: int | None = None
@@ -95,39 +99,19 @@ class PyDreoAirPurifier(PyDreoFanBase):
         self._rgbic_catalog_refresh_disposed = False
         self._rgbic_mode_authoritative = False
 
-    def parse_speed_range_from_control_node(self, control_node) -> tuple[int, int]:
-        """Parse the speed range from a control node"""
-        # This is done differently for air purifiers than for other fan types
-        for control_item in control_node:
-            if control_item.get("value", None) == "manual":
-                speed_low = control_item.get("items", None)[0].get("value", None)
-                speed_high = control_item.get("items", None)[1].get("value", None)
-                speed_range = (speed_low, speed_high)
-                return speed_range
+    def parse_speed_range_from_control_node(self, control_node) -> tuple[int, int] | None:
+        """Purifiers put speed limits under the manual preset."""
+        for control in objects(control_node):
+            if control.get("value") == "manual":
+                limits = speed_limits(control)
+                if limits is not None:
+                    return limits
         return None
 
-    def parse_preset_modes(self, details: Dict[str, list]) -> tuple[str, str]:
-        """Parse the preset modes from the details."""
-        preset_modes = []
-        controls_conf = details.get("controlsConf", None)
-        if controls_conf is not None:
-            control = controls_conf.get("control", None)
-            if control is not None:
-                for control_item in control:
-                    if control_item.get("type", None) == "Mode":
-                        for mode_item in control_item.get("items", None):
-                            value = mode_item.get("value", None)
-                            preset_modes.append((value, value))
-                    elif control_item.get("type", None) == "Manual":
-                        value = control_item.get("value", None)
-                        preset_modes.append((value, value))
-
-        preset_modes.sort(key=lambda tup: tup[1])  # sorts in place
-        if len(preset_modes) == 0:
-            _LOGGER.debug("parse_preset_modes: No preset modes detected")
-            preset_modes = None
-        _LOGGER.debug("parse_preset_modes: Detected preset modes - %s", preset_modes)
-        return preset_modes
+    def parse_preset_modes(self, details: dict) -> list[tuple[str, str]] | None:
+        """Expose base names even when the command includes a variant."""
+        self._mode_commands = purifier_modes(details)
+        return self.device_definition.preset_modes or [(name, name) for name in sorted(self._mode_commands)] or None
 
     @property
     def oscillating(self) -> bool:
@@ -157,6 +141,14 @@ class PyDreoAirPurifier(PyDreoFanBase):
             _LOGGER.debug("purifyon: purifyon - value already %s, skipping command", value)
             return
         self._send_command(PURIFYON_KEY, value)
+
+    @property
+    def air_quality_level(self) -> int | None:
+        """Return the device's air quality level ("aq"), or None if not reported.
+
+        Observed on DR-HAP005S, matching the Dreo app: 1 = blue, 2 = green, 3 = orange (4 = red per the manual).
+        """
+        return self._air_quality_level
 
     @property
     def ambient_light_on(self) -> bool | None:
@@ -552,7 +544,7 @@ class PyDreoAirPurifier(PyDreoFanBase):
             return False
         try:
             catalog = self._dreo.get_rgbic_effect_catalog(self)
-        except Exception:  # pylint: disable=broad-except
+        except Exception:
             _LOGGER.exception("RGBIC catalog refresh failed for %s", self.name)
             catalog = None
         # Missing data (`None` or `{}`) is a failed read: keep the last catalog and color.
@@ -598,7 +590,7 @@ class PyDreoAirPurifier(PyDreoFanBase):
                             continue
                         self._rgbic_catalog_refresh_running = False
                         return
-            except Exception:  # pylint: disable=broad-except
+            except Exception:
                 _LOGGER.exception("RGBIC catalog refresh processing failed for %s", self.name)
                 with self._lock:
                     retry = self._rgbic_catalog_refresh_pending and not self._rgbic_catalog_refresh_disposed
@@ -722,6 +714,9 @@ class PyDreoAirPurifier(PyDreoFanBase):
         if self._device_definition.filter_life_percent:
             self._filter_life = self.get_state_update_value(state, LIFETIME_KEY)
         self._purify_on = self.get_state_update_value(state, PURIFYON_KEY)
+        val_aq = self.get_state_update_value(state, AIR_QUALITY_LEVEL_KEY)
+        if isinstance(val_aq, int) and not isinstance(val_aq, bool):
+            self._air_quality_level = val_aq
 
         if self.device_definition.ambient_light_levels is not None:
             self._update_ambient_light(
@@ -761,6 +756,10 @@ class PyDreoAirPurifier(PyDreoFanBase):
         val_purify_on = self.get_server_update_key_value(message, PURIFYON_KEY)
         if isinstance(val_purify_on, bool):
             self._purify_on = val_purify_on
+
+        val_aq = self.get_server_update_key_value(message, AIR_QUALITY_LEVEL_KEY)
+        if isinstance(val_aq, int) and not isinstance(val_aq, bool):
+            self._air_quality_level = val_aq
 
         if self.device_definition.ambient_light_levels is not None:
             self._update_ambient_light(
@@ -830,21 +829,11 @@ class PyDreoAirPurifier(PyDreoFanBase):
             self._schedule_rgbic_catalog_refresh()
 
     def _send_command(self, command_key: str, value) -> None:
-        """Override to remap the 'auto' mode command for models that reject the plain "auto" string.
-
-        Some hardware/firmware revisions reject the plain "auto" mode command and require a
-        variant instead.  Newer DR-HAP003S units ("midea"/"001" MCU) require "auto-silent"
-        (_auto_mode_uses_auto_silent); DR-HAP009S requires "auto-regular"
-        (_auto_mode_command_value).  The device reports the variant back as its state;
-        PyDreoFanBase.preset_mode normalizes mode variants by stripping any "-<suffix>" (so
-        "auto-silent"/"auto-regular" resolve to "auto").  This keeps the Home Assistant-facing
-        preset name stable across hardware/firmware variants.
-        """
-        if command_key == "mode" and value == "auto":
-            if self._auto_mode_uses_auto_silent:
-                value = "auto-silent"
-            elif self._auto_mode_command_value is not None:
-                value = self._auto_mode_command_value
-            if value != "auto":
-                _LOGGER.debug("PyDreoAirPurifier._send_command: remapping 'auto' to '%s' for %s", value, self.model)
+        """Prefer advertised mode commands, retaining MCU and model fallbacks."""
+        if command_key == "mode":
+            advertised = self._mode_commands.get(value)
+            if advertised is not None:
+                value = advertised
+            elif value == "auto":
+                value = "auto-silent" if self._auto_mode_uses_auto_silent else self._auto_mode_command_value or value
         super()._send_command(command_key, value)

@@ -3,12 +3,11 @@
 from __future__ import annotations
 import logging
 
-from .haimports import *  # pylint: disable=W0401,W0614
-from .pydreo import PyDreo, PyDreoBaseDevice
+from .haimports import *
+from .pydreo import PyDreoBaseDevice
 from .pydreo.constant import DreoDeviceType
 from .dreofan import DreoFanHA
 
-from .const import DOMAIN, PYDREO_MANAGER
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -34,7 +33,7 @@ def get_entries(pydreo_devices: list[PyDreoBaseDevice]) -> list[DreoFanHA]:
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,  # pylint: disable=unused-argument
+    config_entry: ConfigEntry,
     async_add_entities: AddEntitiesCallback,
     _discovery_info=None,
 ) -> None:
@@ -42,9 +41,9 @@ async def async_setup_entry(
     _LOGGER.info("get_entries: Starting Dreo Fan Platform")
     _LOGGER.debug("get_entries: async_setup_entry")
 
-    pydreo_manager: PyDreo = hass.data[DOMAIN][PYDREO_MANAGER]
+    devices = config_entry.runtime_data.devices
 
-    fan_entities_ha = get_entries(pydreo_manager.devices)
+    fan_entities_ha = get_entries(devices)
 
     _LOGGER.debug("async_setup_entry: Adding Fans (%s)", len(fan_entities_ha))
     async_add_entities(fan_entities_ha)

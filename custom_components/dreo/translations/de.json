@@ -11,13 +11,22 @@
         "data_description": {
           "region": "Wählen Sie die Dreo-Cloud-Region für Ihr Konto. Automatische Erkennung funktioniert für die meisten Benutzer."
         }
+      },
+      "reauth_confirm": {
+        "title": "Neues Dreo-Passwort eingeben",
+        "data": {
+          "password": "Passwort"
+        }
       }
     },
     "error": {
-      "invalid_auth": "Authentifizierung fehlgeschlagen."
+      "invalid_auth": "Authentifizierung fehlgeschlagen.",
+      "cannot_connect": "Verbindung zu Dreo fehlgeschlagen."
     },
     "abort": {
-      "single_instance_allowed": "Es ist nur eine Instanz erlaubt."
+      "single_instance_allowed": "Es ist nur eine Instanz erlaubt.",
+      "already_configured": "Dieses Konto ist bereits konfiguriert.",
+      "reauth_successful": "Erneute Authentifizierung erfolgreich."
     }
   },
   "options": {
@@ -154,6 +163,9 @@
       "display_auto_off": {
         "name": "Display automatisch aus"
       },
+      "ambient_light": {
+        "name": "Umgebungslicht"
+      },
       "panel_sound": {
         "name": "Bedienfeld-Ton"
       },
@@ -248,6 +260,9 @@
       },
       "pm25": {
         "name": "Feinstaub"
+      },
+      "air_quality_level": {
+        "name": "Luftqualitätsstufe"
       },
       "water": {
         "name": "Wasserstand",

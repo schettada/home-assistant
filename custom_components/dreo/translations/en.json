@@ -11,13 +11,22 @@
         "data_description": {
           "region": "Pick the Dreo cloud region for your account. Auto-detect works for most users."
         }
+      },
+      "reauth_confirm": {
+        "title": "Enter your new Dreo password",
+        "data": {
+          "password": "Password"
+        }
       }
     },
     "error": {
-      "invalid_auth": "Authentication failed."
+      "invalid_auth": "Authentication failed.",
+      "cannot_connect": "Failed to connect to Dreo."
     },
     "abort": {
-      "single_instance_allowed": "Only one instance is allowed."
+      "single_instance_allowed": "Only one instance is allowed.",
+      "already_configured": "This account is already configured.",
+      "reauth_successful": "Reauthentication successful."
     }
   },
   "options": {
@@ -154,6 +163,9 @@
       "display_auto_off": {
         "name": "Display Auto Off"
       },
+      "ambient_light": {
+        "name": "Ambient Light"
+      },
       "panel_sound": {
         "name": "Panel Sound"
       },
@@ -248,6 +260,9 @@
       },
       "pm25": {
         "name": "PM2.5"
+      },
+      "air_quality_level": {
+        "name": "Air Quality Level"
       },
       "water": {
         "name": "Water Level",

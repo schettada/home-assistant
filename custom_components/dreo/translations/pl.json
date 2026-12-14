@@ -11,13 +11,22 @@
         "data_description": {
           "region": "Wybierz region chmury Dreo dla swojego konta. Automatyczne wykrywanie działa dla większości użytkowników."
         }
+      },
+      "reauth_confirm": {
+        "title": "Wprowadź nowe hasło do konta Dreo",
+        "data": {
+          "password": "Hasło"
+        }
       }
     },
     "error": {
-      "invalid_auth": "Uwierzytelnianie nie powiodło się."
+      "invalid_auth": "Uwierzytelnianie nie powiodło się.",
+      "cannot_connect": "Nie udało się połączyć z Dreo."
     },
     "abort": {
-      "single_instance_allowed": "Dozwolona jest tylko jedna instancja."
+      "single_instance_allowed": "Dozwolona jest tylko jedna instancja.",
+      "already_configured": "To konto jest już skonfigurowane.",
+      "reauth_successful": "Ponowne uwierzytelnienie zakończyło się pomyślnie."
     }
   },
   "options": {
@@ -154,6 +163,9 @@
       "display_auto_off": {
         "name": "Automatyczne wyłączanie wyświetlacza"
       },
+      "ambient_light": {
+        "name": "Światło otoczenia"
+      },
       "panel_sound": {
         "name": "Dźwięk panelu"
       },
@@ -248,6 +260,9 @@
       },
       "pm25": {
         "name": "PM2.5"
+      },
+      "air_quality_level": {
+        "name": "Poziom jakości powietrza"
       },
       "water": {
         "name": "Poziom wody",

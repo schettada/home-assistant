@@ -9,7 +9,6 @@ from .constant import (
     FANON_KEY,
     LIGHTON_KEY,
     WINDLEVEL_KEY,
-    SPEED_RANGE,
     BRIGHTNESS_KEY,
     COLORTEMP_KEY,
     POWERON_KEY,
@@ -24,6 +23,7 @@ from .constant import (
 )
 
 from .pydreofanbase import PyDreoFanBase
+from .controls import numeric_modes
 from .models import DreoDeviceDetails
 
 _LOGGER = logging.getLogger(__name__)
@@ -113,15 +113,6 @@ class PyDreoCeilingFan(PyDreoFanBase):
         """Initialize air devices."""
         super().__init__(device_definition, details, dreo)
 
-        self._speed_range = None
-        if device_definition.device_ranges is not None and SPEED_RANGE in device_definition.device_ranges:
-            self._speed_range = device_definition.device_ranges[SPEED_RANGE]
-        if self._speed_range is None:
-            self._speed_range = self.parse_speed_range(details)
-        self._preset_modes = device_definition.preset_modes
-        if self._preset_modes is None:
-            self._preset_modes = self.parse_preset_modes(details)
-
         self._fan_speed = None
         self._poweron: bool = None  # whole-device gate; None until first seen
         self._fanon: bool = None  # retained fan-motor state
@@ -174,29 +165,10 @@ class PyDreoCeilingFan(PyDreoFanBase):
         self._uses_rgbic_effect_api = False
         self._rgbic_color: tuple[int, int, int] | None = None
         self._rgbic_effect_name: str | None = None
-        self._rgbic_effect_cancel: Callable[[], None] | None = None
-        self._rgbic_effect_generation = 0
 
-    def parse_preset_modes(self, details: Dict[str, list]) -> tuple[str, int]:
-        """Parse the preset modes from the details."""
-        preset_modes = []
-        controls_conf = details.get("controlsConf", None)
-        if controls_conf is not None:
-            control = controls_conf.get("control", None)
-            if control is not None:
-                for control_item in control:
-                    if control_item.get("type", None) == "CFFan":
-                        for mode_item in control_item.get("items", None):
-                            text = self.get_mode_string(mode_item.get("text", None))
-                            value = mode_item.get("value", None)
-                            preset_modes.append((text, value))
-
-        preset_modes.sort(key=lambda tup: tup[1])  # sorts in place
-        if len(preset_modes) == 0:
-            _LOGGER.debug("parse_preset_modes: No preset modes detected")
-            preset_modes = None
-        _LOGGER.debug("parse_preset_modes: Detected preset modes - %s", preset_modes)
-        return preset_modes
+    def parse_preset_modes(self, details: dict) -> list[tuple[str, int]] | None:
+        """Parse numeric presets from the device controls."""
+        return numeric_modes(details, self.device_definition.preset_modes, "CFFan")
 
     # ------------------------------------------------------------------
     # The power gate
@@ -595,22 +567,6 @@ class PyDreoCeilingFan(PyDreoFanBase):
         self._atm_brightness_range = (1, 100)
         _LOGGER.debug("Detected RGBIC effect API on %s", self.name)
 
-    def _cancel_pending_rgbic_effect_locked(self) -> None:
-        """Cancel pending RGBIC effect work. Caller must hold ``_lock``."""
-        self._rgbic_effect_generation += 1
-        if self._rgbic_effect_cancel is None:
-            return
-        try:
-            self._rgbic_effect_cancel()
-        except Exception as ex:  # pylint: disable=broad-except
-            _LOGGER.debug("RGBIC effect cancel failed for %s: %s", self.name, ex)
-        self._rgbic_effect_cancel = None
-
-    def cancel_pending_rgbic_effect(self) -> None:
-        """Cancel an RGBIC effect that has not yet reached the REST API."""
-        with self._lock:
-            self._cancel_pending_rgbic_effect_locked()
-
     def set_rgbic_effect(self, effect_name: str, color_rgb: tuple | None = None) -> None:
         """Turn on RGBIC and apply a basic effect after the device wake delay."""
         if not self.is_feature_supported("rgbic_effect_api"):
@@ -628,44 +584,17 @@ class PyDreoCeilingFan(PyDreoFanBase):
             _LOGGER.warning("set_rgbic_effect: Unknown effect %s", effect_name)
             return
 
-        # Supersede any request still waiting in the 600 ms wake window before
-        # sending the new wake command.
-        with self._lock:
-            self._cancel_pending_rgbic_effect_locked()
-            generation = self._rgbic_effect_generation
+        def update_effect_state() -> None:
+            self._rgbic_effect_name = effect_name
+            if requested_color is not None:
+                self._rgbic_color = requested_color
 
-        self._send_command_batch({ATMON_KEY: True})
-
-        def _apply() -> None:
-            with self._lock:
-                if self._state_verify_disposed or generation != self._rgbic_effect_generation:
-                    return
-                self._rgbic_effect_cancel = None
-            try:
-                success = self._dreo.set_rgbic_effect(self, effect_name, color_hex)
-            except Exception:  # pylint: disable=broad-except
-                _LOGGER.exception("set_rgbic_effect: Failed to apply %s on %s", effect_name, self.name)
-                return
-
-            if not success:
-                _LOGGER.warning("set_rgbic_effect: API rejected %s on %s", effect_name, self.name)
-                return
-
-            with self._lock:
-                if generation != self._rgbic_effect_generation:
-                    return
-                self._rgbic_effect_name = effect_name
-                if requested_color is not None:
-                    self._rgbic_color = requested_color
-            self._do_callbacks()
-
-        # The Dreo Android app waits ~600 ms after enabling RGB before previewing.
-        cancel = self._dreo.schedule_call_later(0.6, _apply)
-        with self._lock:
-            if generation == self._rgbic_effect_generation:
-                self._rgbic_effect_cancel = cancel
-            else:
-                cancel()
+        self._schedule_rgbic_effect(
+            effect_name,
+            lambda: self._dreo.set_rgbic_effect(self, effect_name, color_hex),
+            wake=lambda: self._send_command_batch({ATMON_KEY: True}),
+            on_success=update_effect_state,
+        )
 
     # ------------------------------------------------------------------
     # Incoming state (REST payloads and WebSocket deltas)
@@ -864,7 +793,7 @@ class PyDreoCeilingFan(PyDreoFanBase):
             return
         try:
             self._state_verify_cancel()
-        except Exception as ex:  # pylint: disable=broad-except
+        except Exception as ex:
             # Teardown race: the handle may already be invalid.
             _LOGGER.debug("_cancel_state_verification: handle failed for %s: %s", self.name, ex)
         self._state_verify_cancel = None
@@ -915,7 +844,7 @@ class PyDreoCeilingFan(PyDreoFanBase):
                 self._stale_readback_retries = 0
                 _LOGGER.debug("_verify_state: REST verification complete for %s", self.name)
                 self._do_callbacks()
-        except Exception as ex:  # pylint: disable=broad-except
+        except Exception as ex:
             _LOGGER.debug("_verify_state: verification failed for %s: %s", self.name, ex)
 
     def dispose(self) -> None:
@@ -923,7 +852,6 @@ class PyDreoCeilingFan(PyDreoFanBase):
         super().dispose()
         with self._lock:
             self._state_verify_disposed = True
-            self._cancel_pending_rgbic_effect_locked()
             self._cancel_state_verification_locked()
 
     def is_feature_supported(self, feature: str) -> bool:

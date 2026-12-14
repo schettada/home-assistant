@@ -3,15 +3,13 @@
 from __future__ import annotations
 import logging
 
-from .haimports import *  # pylint: disable=W0401,W0614
-from .pydreo import PyDreo, PyDreoBaseDevice, PyDreoHumidifier, PyDreoDehumidifier
+from .haimports import *
+from .pydreo import PyDreoBaseDevice
 from .pydreo.constant import DreoDeviceType
-from .dreobasedevice import DreoBaseDeviceHA
 
 from .dreodehumidifier import DreoDehumidifierHA
 from .dreohumidifier import DreoHumidifierHA
 
-from .const import DOMAIN, PYDREO_MANAGER
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -33,7 +31,7 @@ def get_entries(pydreo_devices: list[PyDreoBaseDevice]) -> list:
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,  # pylint: disable=unused-argument
+    config_entry: ConfigEntry,
     async_add_entities: AddEntitiesCallback,
     _discovery_info=None,
 ) -> None:
@@ -41,9 +39,9 @@ async def async_setup_entry(
     _LOGGER.info("get_entries: Starting Dreo Humidifier Platform")
     _LOGGER.debug("Dreo Humidifier:async_setup_entry")
 
-    pydreo_manager: PyDreo = hass.data[DOMAIN][PYDREO_MANAGER]
+    devices = config_entry.runtime_data.devices
 
-    humidifier_entities_ha = get_entries(pydreo_manager.devices)
+    humidifier_entities_ha = get_entries(devices)
 
     _LOGGER.debug("Humidifier:async_setup_entry: Adding Humidifiers (%s)", len(humidifier_entities_ha))
     async_add_entities(humidifier_entities_ha)

@@ -11,13 +11,22 @@
         "data_description": {
           "region": "Pick the Dreo cloud region for your account. Auto-detect works for most users."
         }
+      },
+      "reauth_confirm": {
+        "title": "Enter your new Dreo password",
+        "data": {
+          "password": "[%key:common::config_flow::data::password%]"
+        }
       }
     },
     "error": {
-      "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]"
+      "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
+      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]"
     },
     "abort": {
-      "single_instance_allowed": "[%key:common::config_flow::abort::single_instance_allowed%]"
+      "single_instance_allowed": "[%key:common::config_flow::abort::single_instance_allowed%]",
+      "already_configured": "[%key:common::config_flow::abort::already_configured%]",
+      "reauth_successful": "[%key:common::config_flow::abort::reauth_successful%]"
     }
   },
   "options": {
@@ -172,6 +181,9 @@
       "display_auto_off": {
         "name": "Display Auto Off"
       },
+      "ambient_light": {
+        "name": "Ambient Light"
+      },
       "panel_sound": {
         "name": "Panel Sound"
       },
@@ -266,6 +278,9 @@
       },
       "pm25": {
         "name": "PM2.5"
+      },
+      "air_quality_level": {
+        "name": "Air Quality Level"
       },
       "water": {
         "name": "Water Level",

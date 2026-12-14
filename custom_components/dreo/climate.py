@@ -1,21 +1,13 @@
 """HomeAssistant Climate platform for Dreo fans."""
-# Suppress warnings about DataClass constructors
-# pylint: disable=E1123
 
-# Suppress warnings about unused function arguments
-# pylint: disable=W0613
 import logging
 
-from .haimports import *  # pylint: disable=W0401,W0614
-from .pydreo import PyDreo, PyDreoBaseDevice
+from .haimports import *
+from .pydreo import PyDreoBaseDevice
 from .pydreo.constant import DreoDeviceType
 from .dreoairconditioner import DreoAirConditionerHA
 from .dreoheater import DreoHeaterHA
 
-from .const import (
-    DOMAIN,
-    PYDREO_MANAGER,
-)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -49,9 +41,9 @@ async def async_setup_entry(
     _LOGGER.info("get_entries: Starting Dreo Climate Platform")
     _LOGGER.debug("get_entries: async_setup_entry")
 
-    pydreo_manager: PyDreo = hass.data[DOMAIN][PYDREO_MANAGER]
+    devices = config_entry.runtime_data.devices
 
-    climate_entities_ha = get_entries(pydreo_manager.devices)
+    climate_entities_ha = get_entries(devices)
 
     _LOGGER.debug(
         "async_setup_entry: Adding Climate Devices (%s)",

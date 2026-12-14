@@ -5,7 +5,6 @@ import logging
 import time
 import json
 from typing import Optional, Union
-import re
 import requests
 
 _LOGGER = logging.getLogger(__name__)
@@ -79,31 +78,52 @@ class Helpers:
 
     @classmethod
     def redactor(cls, stringvalue: str) -> str:
-        """Redact sensitive strings from debug output."""
-        if cls.shouldredact:
-            stringvalue = re.sub(
-                r"".join(
-                    (
-                        "(?i)",
-                        '((?<=token": ")|',
-                        '(?<=password": ")|',
-                        '(?<=email": ")|',
-                        '(?<=tk": ")|',
-                        '(?<=accountId": ")|',
-                        '(?<=authKey": ")|',
-                        '(?<=uuid": ")|',
-                        '(?<=cid": ")|',
-                        '(?<=authorization": ")|',
-                        '(?<=client_secret": ")|',
-                        '(?<=client_id": ")|',
-                        '(?<=himei": "))',
-                        '[^"]+',
+        """Redact sensitive fields in a JSON string."""
+        if not cls.shouldredact:
+            return stringvalue
+        try:
+            payload = json.loads(stringvalue)
+        except json.JSONDecodeError:
+            return stringvalue
+        return cls.api_log_json(payload)
+
+    @staticmethod
+    def is_sensitive_account_key(key) -> bool:
+        """Identify credential and account fields in API payloads."""
+        if not isinstance(key, str):
+            return False
+        normalized_key = key.replace("_", "").replace("-", "").lower()
+        return normalized_key.endswith((
+            "token", "password", "email", "secret", "accountid", "authkey", "apikey",
+            "privatekey", "authorization", "clientid", "tk", "uuid", "cid", "himei", "username",
+        ))
+
+    @classmethod
+    def api_log_json(cls, payload) -> str:
+        """Serialize API data while preserving device identifiers for logging."""
+        network_keys = {"ssid", "wifissid", "bssid", "wifibssid", "ipaddress", "localip"}
+
+        def is_sensitive_key(key):
+            if not isinstance(key, str):
+                return False
+            normalized_key = key.replace("_", "").replace("-", "").lower()
+            return normalized_key in network_keys or (cls.shouldredact and cls.is_sensitive_account_key(key))
+
+        def mask_sensitive_fields(value):
+            if isinstance(value, dict):
+                return {
+                    key: (
+                        "##_REDACTED_##"
+                        if is_sensitive_key(key)
+                        else mask_sensitive_fields(item)
                     )
-                ),
-                "##_REDACTED_##",
-                stringvalue,
-            )
-        return stringvalue
+                    for key, item in value.items()
+                }
+            if isinstance(value, (list, tuple)):
+                return [mask_sensitive_fields(item) for item in value]
+            return value
+
+        return json.dumps(mask_sensitive_fields(payload))
 
     @staticmethod
     def call_api(
@@ -113,16 +133,15 @@ class Helpers:
         json_object: Optional[dict] = None,
         headers: Optional[dict] = None,
     ) -> tuple:
-        """Make API calls by passing endpoint, header and body."""
+        """Return the decoded HTTP 200 body and the status of any available HTTP response."""
         response = None
-        status_code = None
         r = None  # Response object
         try:
             _LOGGER.debug("call_api: =======call_api=============================")
             _LOGGER.debug("call_api: [%s] calling '%s' api", method, api)
             _LOGGER.debug("call_api: API call URL: \n  %s%s", url, api)
-            _LOGGER.debug("call_api: API call headers: \n  %s", Helpers.redactor(json.dumps(headers)))
-            _LOGGER.debug("call_api: API call json: \n  %s", Helpers.redactor(json.dumps(json_object)))
+            _LOGGER.debug("call_api: API call headers: \n  %s", Helpers.api_log_json(headers))
+            _LOGGER.debug("call_api: API call json: \n  %s", Helpers.api_log_json(json_object))
             if method.lower() == "get":
                 r = requests.get(
                     url + api,
@@ -141,19 +160,23 @@ class Helpers:
             elif method.lower() == "put":
                 r = requests.put(url + api, json=json_object, headers=headers, timeout=API_TIMEOUT)
         except requests.exceptions.RequestException as exception:
-            _LOGGER.error("call_api: Request failed - %s", exception)
+            _LOGGER.error("call_api: %s request to %s%s failed (%s)", method, url, api, type(exception).__name__)
+            r = exception.response
         else:
             if r.status_code == 200:
-                status_code = 200
                 if r.content:
-                    response = r.json()
+                    try:
+                        response = r.json()
+                    except ValueError:
+                        _LOGGER.error("call_api: Invalid JSON response from %s%s", url, api)
+                        return None, r.status_code
                     _LOGGER.debug(
                         "call_api: API response: \n\n  %s \n ",
-                        Helpers.redactor(json.dumps(response)),
+                        Helpers.api_log_json(response),
                     )
             else:
                 _LOGGER.error("call_api: API request failed with status code %s for %s%s", r.status_code, url, api)
-        return response, status_code
+        return response, r.status_code if r is not None else None
 
     @staticmethod
     def code_check(response_dict: dict) -> bool:

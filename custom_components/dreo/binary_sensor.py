@@ -1,9 +1,4 @@
 """Support Binary Sensors for Dreo devices."""
-# Suppress warnings about DataClass constructors
-# pylint: disable=E1123
-
-# Suppress warnings about unused function arguments
-# pylint: disable=W0613
 
 from __future__ import annotations
 
@@ -12,7 +7,6 @@ from dataclasses import dataclass
 import logging
 
 from .dreobasedevice import DreoBaseDeviceHA
-from .pydreo import PyDreo
 from .pydreo.pydreobasedevice import PyDreoBaseDevice
 from .pydreo.constant import DreoDeviceType
 from .pydreo.pydreohumidifier import WATER_LEVEL_STATUS_KEY, WATER_LEVEL_EMPTY
@@ -24,8 +18,7 @@ from .pydreo.pydreodehumidifier import (
     ERROR_CODE_KEY as DEHUMIDIFIER_ERROR_CODE_KEY,
     ERROR_CODE_WATER_EMPTY as DEHUMIDIFIER_WATER_EMPTY,
 )
-from .haimports import *  # pylint: disable=W0401,W0614
-from .const import DOMAIN, PYDREO_MANAGER
+from .haimports import *
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -158,13 +151,13 @@ def get_entries(pydreo_devices: list[PyDreoBaseDevice]) -> list["DreoBinarySenso
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,  # pylint: disable=unused-argument
+    config_entry: ConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up the Dreo Binary Sensor platform."""
     _LOGGER.info("Starting Dreo Binary Sensor Platform")
-    pydreo_manager: PyDreo = hass.data[DOMAIN][PYDREO_MANAGER]
-    async_add_entities(get_entries(pydreo_manager.devices))
+    devices = config_entry.runtime_data.devices
+    async_add_entities(get_entries(devices))
 
 
 class DreoBinarySensorHA(DreoBaseDeviceHA, BinarySensorEntity):

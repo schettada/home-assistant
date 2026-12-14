@@ -3,12 +3,13 @@
 import logging
 from typing import Any, Dict
 from collections import OrderedDict
+from functools import partial
 import voluptuous as vol
 from homeassistant.helpers import selector
 
-from .haimports import *  # pylint: disable=W0401,W0614
+from .haimports import *
 from .const import DOMAIN, CONF_AUTO_RECONNECT
-from .pydreo import PyDreo
+from .pydreo import LoginRejected, PyDreo
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -20,6 +21,11 @@ REGION_OPTIONS = [
 ]
 
 OPTIONS_SCHEMA = vol.Schema({vol.Required(CONF_AUTO_RECONNECT): bool})
+REAUTH_SCHEMA = vol.Schema({
+    vol.Required(CONF_PASSWORD): selector.TextSelector(
+        selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
+    ),
+})
 
 
 class OptionsFlowHandler(OptionsFlow):
@@ -77,26 +83,59 @@ class DreoFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_user(self, user_input=None):
         """Handle a flow start."""
-        if self._async_current_entries():
-            return self.async_abort(reason="single_instance_allowed")
-
         if not user_input:
             return self._show_form()
 
-        self._username = user_input[CONF_USERNAME]
+        self._username = user_input[CONF_USERNAME].strip()
         self._password = user_input[CONF_PASSWORD]
-        region = user_input.get(CONF_REGION, CONF_REGION_AUTO)
-        normalized_region = None if region == CONF_REGION_AUTO else region
+        if any(
+            (entry.data.get(CONF_USERNAME) or "").strip().casefold()
+            == self._username.casefold()
+            for entry in self._async_current_entries()
+        ):
+            return self.async_abort(reason="already_configured")
 
-        pydreo_manager = PyDreo(self._username, self._password, region=normalized_region)
-        login = await self.hass.async_add_executor_job(pydreo_manager.login)
-        if not login:
-            return self._show_form(errors={"base": "invalid_auth"})
+        region = user_input.get(CONF_REGION, CONF_REGION_AUTO)
+        errors = await self._async_validate_login(self._username, self._password, region)
+        if errors:
+            return self._show_form(errors=errors)
+
+        await self.async_set_unique_id(self._username.casefold())
+        self._abort_if_unique_id_configured()
 
         return self.async_create_entry(
             title=self._username,
             data={CONF_USERNAME: self._username, CONF_PASSWORD: self._password, CONF_REGION: region},
         )
+
+    async def async_step_reauth(self, entry_data: dict[str, Any]) -> ConfigFlowResult:
+        """Prompt for a new password for the existing account."""
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(self, user_input=None) -> ConfigFlowResult:
+        """Validate the replacement password and reload the existing entry."""
+        errors = {}
+        if user_input is not None:
+            entry = self._get_reauth_entry()
+            password = user_input[CONF_PASSWORD]
+            errors = await self._async_validate_login(
+                entry.data.get(CONF_USERNAME), password, entry.data.get(CONF_REGION)
+            )
+            if not errors:
+                return self.async_update_reload_and_abort(entry, data_updates={CONF_PASSWORD: password})
+
+        return self.async_show_form(step_id="reauth_confirm", data_schema=REAUTH_SCHEMA, errors=errors)
+
+    async def _async_validate_login(self, username, password, region) -> dict[str, str]:
+        """Distinguish rejected credentials from other login failures."""
+        normalized_region = None if region == CONF_REGION_AUTO else region
+        manager = PyDreo(username, password, region=normalized_region)
+        try:
+            if await self.hass.async_add_executor_job(partial(manager.login, raise_on_rejection=True)):
+                return {}
+        except LoginRejected:
+            return {"base": "invalid_auth"}
+        return {"base": "cannot_connect"}
 
     @staticmethod
     @callback
