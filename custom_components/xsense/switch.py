@@ -24,6 +24,7 @@ from .entity import (
     setup_dynamic_entities,
 )
 from .errors import xsense_error
+from .native_mqtt import NativeMQTTEntity
 from .python_xsense.async_xsense import (
     CAMERA_AI_ASSISTANT_TYPES,
     CAMERA_AI_NOTIFICATION_TYPES,
@@ -829,14 +830,15 @@ async def async_setup_entry(
             )
         return devices
 
-    setup_dynamic_entities(entry, coordinator, async_add_entities, _entities)
+    setup_dynamic_entities(entry, coordinator, async_add_entities, _entities, include_local_only=True, native_domain="switch")
 
 
-class XSenseSwitchEntity(XSenseEntity, SwitchEntity):
+class XSenseSwitchEntity(NativeMQTTEntity, XSenseEntity, SwitchEntity):
     """Switches for X-Sense settings."""
 
     _mqtt_child_state_only = True
     entity_description: XSenseSwitchEntityDescription
+    _native_domain = "switch"
 
     def __init__(
         self,
@@ -858,6 +860,8 @@ class XSenseSwitchEntity(XSenseEntity, SwitchEntity):
     @property
     def available(self) -> bool:
         """Return if this control can be used."""
+        if getattr(self, "_native_local_only", False):
+            return self._native_available()
         entity = self._current_entity()
         return (
             entity is not None
@@ -868,6 +872,8 @@ class XSenseSwitchEntity(XSenseEntity, SwitchEntity):
     @property
     def is_on(self) -> bool | None:
         """Return the state of the switch."""
+        if getattr(self, "_native_local_only", False):
+            return self._native_value()
         if self.entity_description.data_key == "motionWalkTest":
             return self._motion_test_entity is not None
         entity = self._current_entity()
@@ -901,10 +907,16 @@ class XSenseSwitchEntity(XSenseEntity, SwitchEntity):
 
     async def async_turn_on(self, **kwargs) -> None:
         """Turn on the X-Sense setting."""
+        if getattr(self, "_native_local_only", False) or getattr(self._current_entity(), "local_mqtt_only", False):
+            await self._native_command("turn_on")
+            return
         await self._async_set_state(True)
 
     async def async_turn_off(self, **kwargs) -> None:
         """Turn off the X-Sense setting."""
+        if getattr(self, "_native_local_only", False) or getattr(self._current_entity(), "local_mqtt_only", False):
+            await self._native_command("turn_off")
+            return
         await self._async_set_state(False)
 
     async def _async_motion_test(self, entity: Entity, enabled: bool) -> None:
@@ -1230,6 +1242,9 @@ class XSenseSwitchEntity(XSenseEntity, SwitchEntity):
 
     async def _async_set_state(self, enabled: bool) -> None:
         """Write the switch state through the X-Sense device settings shadow."""
+        if getattr(self, "_native_local_only", False) or getattr(self._current_entity(), "local_mqtt_only", False):
+            await self._native_command("turn_on" if enabled else "turn_off")
+            return
         xsense = self.coordinator.xsense
         entity = self._current_entity()
         if entity is None or not self.entity_description.exists_fn(entity):

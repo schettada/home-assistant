@@ -6,8 +6,10 @@ import math
 import re
 import socket
 from contextlib import AsyncExitStack, asynccontextmanager
+from contextvars import ContextVar
 from copy import copy
 from datetime import UTC, datetime
+from functools import wraps
 from typing import Any
 
 import aiohttp
@@ -23,6 +25,44 @@ from .station import Station
 from .webrtc_trace import trace_host, trace_id
 
 LOGGER = logging.getLogger(__name__)
+FIRE_DRILL_DURATIONS = (30, 60, 90, 120, 180, 300)
+
+
+def _sbs50_drill_firmware_supported(station: Station) -> bool:
+    firmware = str(station.data.get("sw") or "")
+    return bool(re.fullmatch(r"[vV]?\d+\.\d+\.\d+", firmware)) and (
+        int(firmware.lstrip("vV").replace(".", "")) >= 147
+    )
+
+
+async def _response_object(response, service: str) -> dict:
+    try:
+        value = await response.json()
+    except (ValueError, aiohttp.ContentTypeError) as error:
+        raise APIFailure(f"Cannot understand {service} response") from error
+    if not isinstance(value, dict):
+        raise APIFailure(f"Cannot understand {service} response")
+    return value
+
+
+def _serialized_camera_settings(method):
+    """Serialize companion payload reads, writes and cache updates per camera."""
+    @wraps(method)
+    async def update(self, camera, *args, **kwargs):
+        key = _normalized_camera_serial(getattr(camera, "sn", None)) or _camera_addx_serial(camera)
+        locks = self.__dict__.setdefault("_camera_settings_locks", {})
+        async with locks.setdefault(key, asyncio.Lock()):
+            return await method(self, camera, *args, **kwargs)
+    return update
+
+
+def _schedule_zone_options(station: Station, fallback: str) -> dict:
+    valid = bool_state(station.data.get("timeZoneValid")) is True
+    return {
+        "timeZone": (station.data.get("zoneName") if valid else None) or fallback,
+        **({"newTimeZoneMode": "1"} if valid else {}),
+    }
+
 
 CAMERA_TYPES = {"SSC0A", "SSC0B"}
 _CAMERA_VIDEO_RESOLUTIONS = {
@@ -519,6 +559,19 @@ def comfort_pair(value, default: list[float]) -> list[float]:
 
 
 class AsyncXSense(XSenseBase):
+    @property
+    def _lastres(self):
+        """Preserve the legacy response accessor without crossing async tasks."""
+        context = self.__dict__.get("_response_context")
+        return context.get() if context is not None else None
+
+    @_lastres.setter
+    def _lastres(self, response):
+        context = self.__dict__.get("_response_context")
+        if context is None:
+            context = self._response_context = ContextVar("xsense_response", default=None)
+        context.set(response)
+
     def __init__(self, session=None, language: str | None = None):
         super().__init__()
         self.session = session
@@ -669,7 +722,7 @@ class AsyncXSense(XSenseBase):
             headers={"Authorization": self.access_token},
         ) as response:
             self._lastres = response
-            data = await response.json()
+            data = await _response_object(response, "X-Sense AI service")
 
             if response.status >= 400:
                 LOGGER.debug(
@@ -1073,13 +1126,15 @@ class AsyncXSense(XSenseBase):
             serialNumber=_camera_addx_serial(camera),
         )
 
-    async def query_camera_sd_card_format(self, camera: Entity) -> dict:
+    async def query_camera_sd_card_format(self, camera: Entity, *, queue_id: str) -> dict:
         """Return the APK SD-card format status response for a camera."""
+        if not isinstance(queue_id, str) or not queue_id.strip():
+            raise ValueError("SD format status requires the server-issued queue ID")
         data = await self._camera_addx_call(
             camera,
             "/device/querySdCardFormat",
             serialNumber=_camera_addx_serial(camera),
-            queueId=_camera_addx_serial(camera),
+            queueId=queue_id,
         )
         LOGGER.debug(
             "X-Sense camera SD card format response: %s",
@@ -1351,7 +1406,7 @@ class AsyncXSense(XSenseBase):
             headers={"Authorization": self.access_token},
         ) as response:
             self._lastres = response
-            data = await response.json()
+            data = await _response_object(response, "X-Sense IPC")
 
             if response.status >= 400:
                 LOGGER.debug(
@@ -1416,7 +1471,7 @@ class AsyncXSense(XSenseBase):
             },
         ) as response:
             self._lastres = response
-            result = await response.json()
+            result = await _response_object(response, "X-Sense ADDX")
 
             if response.status >= 400:
                 LOGGER.debug(
@@ -1971,6 +2026,7 @@ class AsyncXSense(XSenseBase):
         house.stations[station.entity_id] = station
         return station
 
+    @_serialized_camera_settings
     async def update_camera_config(self, camera: Entity, **updates):
         """Write camera user config through the Android app endpoint."""
         payload = _camera_user_config_payload(camera, updates)
@@ -1985,6 +2041,7 @@ class AsyncXSense(XSenseBase):
         )
         camera.set_data(updates)
 
+    @_serialized_camera_settings
     async def update_camera_audio(self, camera: Entity, **updates):
         """Write camera audio config through the Android app endpoint."""
         device_audio = {
@@ -2201,6 +2258,7 @@ class AsyncXSense(XSenseBase):
         )
         camera.set_data(updates)
 
+    @_serialized_camera_settings
     async def update_camera_ai_notification(
         self, camera: Entity, event_object: str, enabled: bool
     ) -> None:
@@ -2836,6 +2894,35 @@ class AsyncXSense(XSenseBase):
         )
         return await self.do_thing(station, "alarmcancel", data)
 
+    async def request_xs01m_drill(self, entity: Entity, *, duration: int = 30, active: bool = True):
+        """Request the APK's station-scoped smoke drill, without fabricating state."""
+        station = getattr(entity, "station", None)
+        definition = self.action_definition(entity, "firedrill")
+        if entity.type != "XS01-M" or station is None or station.type != "SBS50" or not definition:
+            raise XSenseError("This drill command requires an XS01-M connected to an SBS50")
+        if getattr(entity, "local_mqtt_only", False):
+            raise XSenseError("Fire drill is a cloud command, unavailable in Local MQTT only mode")
+        if type(duration) is not int or duration not in FIRE_DRILL_DURATIONS:
+            raise XSenseError("Drill duration must be 30, 60, 90, 120, 180 or 300 seconds")
+        if type(active) is not bool:
+            raise XSenseError("Drill active must be a boolean")
+        if active:
+            # XS01-M settings call checkSupportDrillStation directly, not the
+            # separate checkSupportDrill wrapper that requires isFireDrill.
+            if not _sbs50_drill_firmware_supported(station):
+                # APK C3669h checks fresh station info before rejecting cached
+                # firmware that is missing or older than the drill threshold.
+                await self.get_station_state(station)
+            if getattr(entity, "local_mqtt_only", False):
+                raise XSenseError("Fire drill is unavailable in Local MQTT only mode")
+            if not _sbs50_drill_firmware_supported(station):
+                raise XSenseError("Fire drill requires SBS50 firmware 1.4.7 or newer")
+        # Both the start page and its standalone stop action construct this bean.
+        # deviceSN is the station serial, not the selected detector serial.
+        values = dict(definition["data"](entity))
+        values.update(drillTime=str(duration), drill="1" if active else "0")
+        return await self.set_state(entity, "appFireDrill", "2nd_firedrill", {**definition, "data": values})
+
     async def set_fire_drill(
         self,
         entity: Entity,
@@ -3226,12 +3313,11 @@ class AsyncXSense(XSenseBase):
             stationId=station.entity_id,
             schedName=name,
             deviceIds=[entity.entity_id],
-            timeZone=time_zone,
+            **_schedule_zone_options(station, time_zone),
             startTime=schedule_time(start_time),
             endTime=schedule_time(end_time),
             isEnable="1" if enabled else "0",
             weekDays=schedule_week_days(week_days),
-            newTimeZoneMode="1",
         )
 
     async def update_light_schedule(
@@ -3252,12 +3338,11 @@ class AsyncXSense(XSenseBase):
             stationId=station.entity_id,
             schedId=schedule_id,
             deviceId=entity.entity_id,
-            timeZone=time_zone,
+            **_schedule_zone_options(station, time_zone),
             startTime=schedule_time(start_time),
             endTime=schedule_time(end_time),
             isEnable="1" if enabled else "0",
             weekDays=schedule_week_days(week_days),
-            newTimeZoneMode="1",
         )
 
     async def rename_light_schedule(
@@ -3314,12 +3399,11 @@ class AsyncXSense(XSenseBase):
             stationId=station.entity_id,
             deviceId=entity.entity_id,
             schedName=name,
-            timeZone=time_zone,
+            **_schedule_zone_options(station, time_zone),
             startTime=schedule_time(start_time),
             endTime=schedule_time(end_time),
             isEnable="1" if enabled else "0",
             weekDays=schedule_week_days(week_days),
-            newTimeZoneMode="1",
         )
 
     async def update_mailbox_schedule(
@@ -3340,12 +3424,11 @@ class AsyncXSense(XSenseBase):
             stationId=station.entity_id,
             deviceId=entity.entity_id,
             schedId=schedule_id,
-            timeZone=time_zone,
+            **_schedule_zone_options(station, time_zone),
             startTime=schedule_time(start_time),
             endTime=schedule_time(end_time),
             isEnable="1" if enabled else "0",
             weekDays=schedule_week_days(week_days),
-            newTimeZoneMode="1",
         )
 
     async def rename_mailbox_schedule(

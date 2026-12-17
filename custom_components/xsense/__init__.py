@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import suppress
+from copy import deepcopy
 from datetime import timedelta
 
 from homeassistant.config_entries import ConfigEntry
@@ -892,6 +893,9 @@ def _schedule_startup_maintenance(
 
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     """Set up integration-wide X-Sense resources."""
+    from .migration_http import async_register_migration
+
+    await async_register_migration(hass)
     await async_register_recordings_static_paths(hass)
     await async_register_recordings_http_views(hass)
     return True
@@ -902,7 +906,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     coordinator = XSenseDataUpdateCoordinator(hass, entry)
 
     try:
-        return await _async_setup_entry_runtime(hass, entry, coordinator)
+        result = await _async_setup_entry_runtime(hass, entry, coordinator)
+        hass.data.setdefault("xsense_backup", {}).setdefault("runtime_options", {})[
+            entry.entry_id
+        ] = deepcopy(dict(getattr(entry, "options", {})))
+        return result
     except BaseException:
         try:
             domain_data = hass.data.get(DOMAIN, {})
@@ -1042,7 +1050,22 @@ async def _async_setup_entry_runtime(
 
 async def _async_options_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Reload the integration after options change."""
-    hass.config_entries.async_schedule_reload(entry.entry_id)
+    from .migration_http import async_refresh_backup_panel
+
+    snapshots = hass.data.setdefault("xsense_backup", {}).setdefault("runtime_options", {})
+    previous = snapshots.get(entry.entry_id)
+    current = deepcopy(dict(entry.options))
+    backup_only = previous is not None and (
+        {key: value for key, value in previous.items() if key != "backup_panel_enabled"}
+        == {key: value for key, value in current.items() if key != "backup_panel_enabled"}
+    )
+    try:
+        await async_refresh_backup_panel(hass)
+    finally:
+        # A sidebar failure must not prevent runtime options from taking effect.
+        if not backup_only:
+            hass.config_entries.async_schedule_reload(entry.entry_id)
+    snapshots[entry.entry_id] = current
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

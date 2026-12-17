@@ -7,7 +7,7 @@ blueprint:
     presses are not published by X-Sense.
   domain: automation
   author: X-Sense Home Security
-  source_url: https://github.com/Jarnsen/ha-xsense-component_test/blob/main/blueprints/automation/xsense/keypad_code_action.yaml
+  source_url: https://github.com/Wheemer/ha-xsense/blob/main/blueprints/automation/xsense/keypad_code_action.yaml
   homeassistant:
     min_version: 2025.3.0
   input:

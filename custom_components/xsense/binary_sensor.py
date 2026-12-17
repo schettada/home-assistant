@@ -27,15 +27,38 @@ from .entity import (
     device_station_id,
     setup_dynamic_entities,
 )
-from .local_transport import local_availability_topic, local_state_mapping
+from .local_transport import (
+    SBS50AlarmDiscovery,
+    SBS50LocalOnlyAlarm,
+    local_availability_topic,
+    local_state_mapping,
+    supports_local_alarm_discovery,
+    supports_local_only_discovery,
+)
 from .local_transport import local_state_topic as _local_xs0b_topic
 from .python_xsense.async_xsense import is_camera_entity
 from .python_xsense.device import Device
 from .python_xsense.entity import Entity
 from .python_xsense.entity_map import EntityType, entities
+from .python_xsense.mapping import RF_COMBO_ALARM_MODELS
 from .python_xsense.station import Station
+from .native_mqtt import NativeMQTTEntity
 
 _LOGGER = logging.getLogger(__name__)
+
+def rf_combo_alarm(device, *, smoke: bool) -> bool | None:
+    """Read the app's coded channel state, never infer an alarm from ppm."""
+    value = device.data.get("alarmStatusCode", device.data.get("alarmStatus"))
+    if type(value) is int:
+        code = value
+    elif isinstance(value, str) and value in {"0", "1", "2", "3"}:
+        code = int(value)
+    else:
+        return None
+    if code not in (0, 1, 2, 3):
+        return None
+    return code in ((1, 3) if smoke else (2, 3))
+
 
 @dataclass(kw_only=True, frozen=True)
 class XSenseBinarySensorEntityDescription(BinarySensorEntityDescription):
@@ -277,6 +300,18 @@ def has_alarm_status(entity: Entity) -> bool:
     return "alarmStatus" in entity.data or entity.type in ALARM_STATUS_DEVICE_TYPES
 
 
+def has_fire_drill_state(entity: Entity) -> bool:
+    """Expose station-scoped drill state, never the server support flag."""
+    return isinstance(entity, Station) and (
+        entity.type in {"SBS50", "SBS0A"}
+        or getattr(entity, "fire_drill_active", None) is not None
+        or any(
+            action.get("action") in {"firedrill", "gas_drill", "co_drill"}
+            for action in entities.get(entity.type, {}).get("actions", ())
+        )
+    )
+
+
 def has_mute_status(entity: Entity) -> bool:
     """Return if an X-Sense entity should expose mute status."""
     if entity.type in COMMAND_ONLY_MUTE_STATUS_DEVICE_TYPES:
@@ -455,10 +490,19 @@ _ALL_SENSORS: tuple[XSenseBinarySensorEntityDescription, ...] = (
         value_fn=lambda entity: _xcg0a_alarm(entity, gas=True),
     ),
     XSenseBinarySensorEntityDescription(
+        key="smoke_alarm_status",
+        device_class=BinarySensorDeviceClass.SMOKE,
+        exists_fn=lambda entity: entity.type in RF_COMBO_ALARM_MODELS
+        or supports_local_alarm_discovery(entity, "smoke_alarm_status"),
+        value_fn=lambda entity: rf_combo_alarm(entity, smoke=True) if entity.type in RF_COMBO_ALARM_MODELS else None,
+    ),
+    XSenseBinarySensorEntityDescription(
         key="co_alarm_status",
         device_class=BinarySensorDeviceClass.CO,
-        exists_fn=lambda entity: entity.type == "XCG0A-iA",
-        value_fn=lambda entity: _xcg0a_alarm(entity, gas=False),
+        exists_fn=lambda entity: entity.type == "XCG0A-iA" or entity.type in RF_COMBO_ALARM_MODELS
+        or supports_local_alarm_discovery(entity, "co_alarm_status"),
+        value_fn=lambda entity: _xcg0a_alarm(entity, gas=False) if entity.type == "XCG0A-iA"
+        else rf_combo_alarm(entity, smoke=False) if entity.type in RF_COMBO_ALARM_MODELS else None,
     ),
     XSenseBinarySensorEntityDescription(
         key="alarm_status",
@@ -564,8 +608,8 @@ _ALL_SENSORS: tuple[XSenseBinarySensorEntityDescription, ...] = (
         key="fire_drill_active",
         translation_key="fire_drill_active",
         icon="mdi:fire-alert",
-        exists_fn=has_data("isFireDrill"),
-        value_fn=data_bool("isFireDrill"),
+        exists_fn=has_fire_drill_state,
+        value_fn=lambda entity: getattr(entity, "fire_drill_active", None),
     ),
     XSenseBinarySensorEntityDescription(
         key="alarm_active",
@@ -687,7 +731,20 @@ _ALL_SENSORS: tuple[XSenseBinarySensorEntityDescription, ...] = (
     ),
 )
 
-SENSORS = tuple(
+SENSORS = (
+    XSenseBinarySensorEntityDescription(
+        key="battery_low", name="Battery low", device_class=BinarySensorDeviceClass.BATTERY,
+        entity_category=EntityCategory.DIAGNOSTIC, exists_fn=lambda _: False, value_fn=lambda _: None,
+    ),
+    XSenseBinarySensorEntityDescription(
+        key="fault_status", name="Fault", device_class=BinarySensorDeviceClass.PROBLEM,
+        entity_category=EntityCategory.DIAGNOSTIC, exists_fn=lambda _: False, value_fn=lambda _: None,
+    ),
+    XSenseBinarySensorEntityDescription(
+        key="connected", translation_key="connected", device_class=BinarySensorDeviceClass.CONNECTIVITY,
+        entity_category=EntityCategory.DIAGNOSTIC, exists_fn=lambda _: False, value_fn=lambda _: None,
+    ),
+) + tuple(
     description
     for description in _ALL_SENSORS
     if description.key not in NON_ENTITY_DIAGNOSTIC_BINARY_SENSOR_KEYS
@@ -712,7 +769,7 @@ async def async_setup_entry(
     coordinator: XSenseDataUpdateCoordinator = hass.data[DOMAIN][entry.entry_id]
 
     def local_capability(device, key: str) -> bool:
-        return local_state_mapping(device.type, key) is not None
+        return local_state_mapping(device.type, key) is not None or supports_local_only_discovery(device, key)
 
     def _entities(should_add, discovery_devices) -> list[Device]:
         devices: list[Device] = []
@@ -740,7 +797,7 @@ async def async_setup_entry(
             )
         return devices
 
-    setup_dynamic_entities(entry, coordinator, async_add_entities, _entities, include_local_only=True)
+    setup_dynamic_entities(entry, coordinator, async_add_entities, _entities, include_local_only=True, native_domain="binary_sensor")
 
 
 def _local_report_status(payload) -> str | None:
@@ -752,16 +809,19 @@ def _local_report_status(payload) -> str | None:
     return status if isinstance(status, str) else None
 
 
-class XSenseBinarySensorEntity(XSenseEntity, BinarySensorEntity):
+class XSenseBinarySensorEntity(NativeMQTTEntity, XSenseEntity, BinarySensorEntity):
     """Binary sensors for xsense."""
 
     entity_description: XSenseBinarySensorEntityDescription
+    _native_domain = "binary_sensor"
     _mqtt_child_state_only = True
     _mqtt_parent_availability_independent = True
     _accepts_local_only = True
     _local_only = False
     _local_online: bool | None = None
     _local_availability_topic: str | None = None
+    _local_discovery: SBS50AlarmDiscovery | None = None
+    _local_only_discovery: SBS50LocalOnlyAlarm | None = None
 
     def __init__(
         self,
@@ -797,8 +857,16 @@ class XSenseBinarySensorEntity(XSenseEntity, BinarySensorEntity):
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
         device = self._current_entity()
-        topic = _local_xs0b_topic(device, self.entity_description.key)
-        if topic is None:
+        key = self.entity_description.key
+        topic = _local_xs0b_topic(device, key)
+        local_only = (
+            SBS50LocalOnlyAlarm(device, key)
+            if self._local_only and supports_local_only_discovery(device, key)
+            else None
+        )
+        discovery = SBS50AlarmDiscovery.for_entity(device, key) if not self._local_only else None
+        discovery_route = local_only or discovery
+        if topic is None and discovery_route is None:
             return
         from homeassistant.components import mqtt
 
@@ -816,12 +884,19 @@ class XSenseBinarySensorEntity(XSenseEntity, BinarySensorEntity):
             pending = []
             self._local_topic = topic
             self._local_availability_topic = availability_topic
+            self._local_discovery = discovery
+            self._local_only_discovery = local_only
             try:
                 if availability_topic is not None:
                     pending.append(await mqtt.async_subscribe(
                         self.hass, availability_topic, self._local_availability_message, qos=1
                     ))
-                pending.append(await mqtt.async_subscribe(self.hass, topic, self._local_message, qos=1))
+                if discovery_route is not None:
+                    pending.append(await mqtt.async_subscribe(
+                        self.hass, discovery_route.prefix + "+/+", self._local_discovered_message, qos=1
+                    ))
+                elif topic is not None:
+                    pending.append(await mqtt.async_subscribe(self.hass, topic, self._local_message, qos=1))
                 if not removed:
                     subscriptions.extend(pending)
             except HomeAssistantError:
@@ -833,6 +908,8 @@ class XSenseBinarySensorEntity(XSenseEntity, BinarySensorEntity):
                         remove()
                     self._local_topic = self._local_availability_topic = None
                     self._local_connection(False)
+                    self._local_discovery = None
+                    self._local_only_discovery = None
 
         @callback
         def on_connection(connected: bool) -> None:
@@ -854,6 +931,8 @@ class XSenseBinarySensorEntity(XSenseEntity, BinarySensorEntity):
             self._local_online = None
             self._local_state = None
             self._local_alarm_at = None
+            self._local_discovery = None
+            self._local_only_discovery = None
             for unsubscribe in subscriptions:
                 unsubscribe()
             subscriptions.clear()
@@ -870,9 +949,58 @@ class XSenseBinarySensorEntity(XSenseEntity, BinarySensorEntity):
             self._local_state = None
             self._local_alarm_at = None
             self._local_online = None
+            if self._local_discovery is not None:
+                self._local_discovery.reset()
+            if (local_only := self._local_only_discovery) is not None:
+                changed |= local_only.value is not None
+                local_only.reset()
             if changed:
                 _LOGGER.debug("SBS50 local MQTT disconnected: entity=%s", self.entity_description.key)
                 self.async_write_ha_state()
+
+    @callback
+    def _local_discovered_message(self, message) -> None:
+        # One subscription lets the broker deliver state as soon as config arrives.
+        if (local_only := self._local_only_discovery) is not None:
+            if local_only.matches(self._current_entity()):
+                previous = local_only.value
+                local_only.update(message.topic, message.payload, retain=message.retain)
+                if previous is not local_only.value:
+                    self.async_write_ha_state()
+        elif message.topic.endswith("/config"):
+            self._local_discovery_message(message)
+        elif message.topic.endswith("/state"):
+            self._local_discovered_state(message)
+
+    @callback
+    def _local_discovery_message(self, message) -> None:
+        discovery = self._local_discovery
+        if (
+            discovery is not None
+            and discovery.matches(self._current_entity())
+            and discovery.update(message.topic, message.payload)
+            and self._local_state is not None
+        ):
+            self._local_state = None
+            self._local_alarm_at = None
+            self.async_write_ha_state()
+
+    @callback
+    def _local_discovered_state(self, message) -> None:
+        discovery = self._local_discovery
+        if discovery is None or message.retain or not discovery.matches(self._current_entity()):
+            return
+        state = discovery.state(message.topic, message.payload)
+        if state is None:
+            return
+        if self.entity_description.key == "alarm_status":
+            self._local_alarm_at = datetime.now(UTC) if state else None
+        if state is self._local_state:
+            return
+        previous, was_available = self.is_on, self.available
+        self._local_state = state
+        if previous != self.is_on or was_available != self.available:
+            self.async_write_ha_state()
 
     @callback
     def _local_availability_message(self, message) -> None:
@@ -893,12 +1021,31 @@ class XSenseBinarySensorEntity(XSenseEntity, BinarySensorEntity):
 
     @callback
     def _handle_coordinator_update(self) -> None:
+        if (local_only := self._local_only_discovery) is not None:
+            if not local_only.matches(self._current_entity()):
+                local_only.reset()
+        elif self._local_discovery is not None:
+            if not self._local_discovery.matches(self._current_entity()):
+                self._local_discovery.reset()
+                self._local_state = None
+                self._local_alarm_at = None
+        elif self._local_only and self._local_topic is not None:
+            device = self._current_entity()
+            if self._local_topic != _local_xs0b_topic(device, self.entity_description.key):
+                self._local_state = None
+                self._local_online = None
+                self._local_alarm_at = None
         if self._local_alarm_at is not None:
             device = self._current_entity()
+            discovery = self._local_discovery
             if (
                 isinstance(device, Device)
                 and not getattr(device, "local_mqtt_only", False)
-                and self._local_topic == _local_xs0b_topic(device, self.entity_description.key)
+                and (
+                    discovery.matches(device) and discovery.route is not None
+                    if discovery is not None
+                    else self._local_topic == _local_xs0b_topic(device, self.entity_description.key)
+                )
                 and (clear := device.cloud_alarm_clear_time) is not None
                 and self._local_alarm_at < clear <= datetime.now(UTC)
                 and self.entity_description.value_fn(device) is False
@@ -948,29 +1095,49 @@ class XSenseBinarySensorEntity(XSenseEntity, BinarySensorEntity):
     @property
     def is_on(self) -> bool | None:
         """Return the state of the sensor."""
+        if getattr(self, "_native_local_only", False) and self._native_target() is not None:
+            return self._native_value()
         device = self._current_entity()
         if device is None:
             return None
 
         if getattr(device, "local_mqtt_only", False):
-            return self._local_state if self._local_topic is not None else None
+            if (local_only := self._local_only_discovery) is not None:
+                return local_only.value if local_only.matches(device) else None
+            if self._local_topic is not None and self._local_topic == _local_xs0b_topic(
+                device, self.entity_description.key
+            ):
+                return self._local_state
+            return None
 
         cloud_state = self.entity_description.value_fn(device)
         if cloud_state is True or self._local_state is None:
             return cloud_state
+        if (discovery := self._local_discovery) is not None:
+            return self._local_state if discovery.matches(device) and discovery.route is not None else cloud_state
         if self._local_topic != _local_xs0b_topic(device, self.entity_description.key):
             return cloud_state
         return self._local_state
 
     @property
     def available(self) -> bool:
+        if getattr(self, "_native_local_only", False) and self._native_target() is not None:
+            return self._native_available()
         if self._local_only:
+            if self._local_only_discovery is not None:
+                return self.is_on is not None
             return (
                 self._local_topic is not None
                 and self._local_state is not None
-                and self._current_entity() is not None
+                and self._local_topic == _local_xs0b_topic(
+                    self._current_entity(), self.entity_description.key
+                )
                 and (self._local_availability_topic is None or self._local_online is True)
             )
+        if self.entity_description.key in ("smoke_alarm_status", "co_alarm_status"):
+            device = self._current_entity()
+            if supports_local_alarm_discovery(device, self.entity_description.key):
+                return self.is_on is not None and super().available
         return super().available
 
     @property

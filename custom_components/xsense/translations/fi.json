@@ -62,11 +62,13 @@
           "recording_cache_mode": "Vain toisto välittää HLS-median pyydettäessä Home Assistantin kautta säilyttämättä kokonaisia leikkeitä. Säilytystila pitää paikalliset kopiot alla olevien rajojen mukaan."
         },
         "menu_options": {
+          "backup": "Varmuuskopio",
           "recordings": "Tallenteet",
           "local_mqtt": "Paikallinen MQTT (SBS50)",
           "local_mqtt_device": "Laitteen yhteys"
         }
       },
+      "backup": {"title":"X-Sense: Varmuuskopio","description":"[Varmuuskopio](/xsense-backup): Vie ja tuo asetuksia.","data":{"backup_panel_enabled":"Näytä varmuuskopiointipaneeli"}},
       "confirm_recording_media_storage_path": {
         "description": "Tallennusvälimuistikansio vaihtuu `{old_path}`-kansiosta `{new_path}`-kansioon. Olemassa olevia välimuistissa olevia videoita ja pikkukuvia ei siirretä automaattisesti. Siirrä ensin olemassa olevat `hls`, `videos`- ja `thumbs`-kansiot, jos haluat säilyttää vanhat välimuistitallenteet."
       },
@@ -76,7 +78,7 @@
         "data": {
           "station": "Tukiasema",
           "change_broker": "Muuta tallennettuja välittäjäasetuksia"
-        }
+        , "local_only": "Käytä vain paikallista MQTT:tä"}
       },
       "local_mqtt_path": {
         "title": "Paikallinen MQTT (SBS50)",
@@ -112,6 +114,7 @@
     },
     "error": {
       "local_mqtt_unavailable": "Yhdistä ensin Home Assistantin MQTT-integraatio välittäjään.",
+      "local_mqtt_station_not_connected": "Asetukset lähetetty; tarkista yhteys X-Sense-sovelluksessa.",
       "local_mqtt_invalid_host": "Anna välittäjän IPv4-osoite, älä isäntänimeä tai URL-osoitetta.",
       "invalid_recording_media_path": "Käytä /media-kohdassa olevaa kansiota.",
       "local_mqtt_failed": "Paikallisen MQTT:n määritys epäonnistui."
@@ -119,6 +122,7 @@
     "abort": {
       "local_mqtt_existing": "Aseman asetuksia ei muutettu. Valitse laitteen yhteysasetuksissa vain paikallinen MQTT tuetuille ilmaisimille.",
       "local_mqtt_unavailable": "Yhdistä ensin Home Assistantin MQTT-integraatio välittäjään.",
+      "local_mqtt_station_not_connected": "Asetukset lähetetty; tarkista yhteys X-Sense-sovelluksessa.",
       "no_options": "Tälle X-Sense-tilille ei ole määritettäviä vaihtoehtoja.",
       "local_mqtt_configured": "Asetukset lähetetty; tarkista yhteys X-Sense-sovelluksessa."
     }
@@ -919,6 +923,20 @@
     }
   },
   "services": {
+    "start_fire_drill": {
+      "name": "Käynnistä paloharjoitus",
+      "description": "Pyydä SBS50-savuharjoitus XS01-M:n kautta. Vaatii pilven ja voi käynnistää muita yhdistettyjä ilmaisimia.",
+      "fields": {
+        "duration": {
+          "name": "Kesto sekunteina",
+          "description": "Kesto sekunteina: 30, 60, 90, 120, 180, 300."
+        }
+      }
+    },
+    "stop_fire_drill": {
+      "name": "Pysäytä paloharjoitus",
+      "description": "Pysäytä SBS50-harjoitus, älä vaimenna todellista savuhälytystä."
+    },
     "set_night_schedule": {
       "name": "Y\u00f6tila",
       "description": "Y\u00f6tila: K\u00e4yt\u00f6ss\u00e4-tila; Aloitusaika (HH:MM tai HHMM); Lopetusaika (HH:MM tai HHMM); Viikonp\u00e4iv\u00e4t (1 = sunnuntai, 7 = lauantai).",

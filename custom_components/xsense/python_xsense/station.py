@@ -33,6 +33,7 @@ class Station(Entity):
         self.device_by_sn = {}
         self.cloud_excluded_children: dict[str, str] = {}
         self.has_alarm = False
+        self.fire_drill_active: bool | None = None
         self._alarm_data = {}
         super().__init__(**kwargs)
 

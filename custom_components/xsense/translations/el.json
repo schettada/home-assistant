@@ -62,11 +62,13 @@
           "recording_cache_mode": "Η λειτουργία μόνο αναπαραγωγής προωθεί πολυμέσα HLS μέσω του Home Assistant κατ’ απαίτηση χωρίς να διατηρεί ολόκληρα κλιπ. Η λειτουργία διατήρησης κρατά τοπικά αντίγραφα με τα παρακάτω όρια."
         },
         "menu_options": {
+          "backup": "Αντίγραφο ασφαλείας",
           "recordings": "Εγγραφές",
           "local_mqtt": "Τοπικό MQTT (SBS50)",
           "local_mqtt_device": "Σύνδεση συσκευής"
         }
       },
+      "backup": {"title":"X-Sense: Αντίγραφο ασφαλείας","description":"[Αντίγραφο ασφαλείας](/xsense-backup): Εξαγωγή και εισαγωγή ρυθμίσεων.","data":{"backup_panel_enabled":"Εμφάνιση πίνακα αντιγράφων ασφαλείας"}},
       "confirm_recording_media_storage_path": {
         "description": "Ο φάκελος της προσωρινής μνήμης εγγραφής θα αλλάξει από `{old_path}` σε `{new_path}`. Τα υπάρχοντα αποθηκευμένα βίντεο και μικρογραφίες δεν μετακινούνται αυτόματα. Μετακινήστε πρώτα τους υπάρχοντες φακέλους `hls`, `videos` και `thumbs` εάν θέλετε να παραμείνουν διαθέσιμες παλιές αποθηκευμένες εγγραφές."
       },
@@ -76,7 +78,7 @@
         "data": {
           "station": "Σταθμός βάσης",
           "change_broker": "Αλλαγή αποθηκευμένων ρυθμίσεων διαμεσολαβητή"
-        }
+        , "local_only": "Χρήση μόνο τοπικού MQTT"}
       },
       "local_mqtt_path": {
         "title": "Τοπικό MQTT (SBS50)",
@@ -112,6 +114,7 @@
     },
     "error": {
       "local_mqtt_unavailable": "Συνδέστε πρώτα την ενσωμάτωση MQTT του Home Assistant στον διαμεσολαβητή.",
+      "local_mqtt_station_not_connected": "Οι ρυθμίσεις στάλθηκαν· ελέγξτε τη σύνδεση στην εφαρμογή X-Sense.",
       "local_mqtt_invalid_host": "Εισαγάγετε τη διεύθυνση IPv4 του διαμεσολαβητή, όχι όνομα υπολογιστή ή URL.",
       "invalid_recording_media_path": "Χρησιμοποιήστε έναν φάκελο στην περιοχή /media.",
       "local_mqtt_failed": "Αποτυχία ρύθμισης τοπικού MQTT."
@@ -119,6 +122,7 @@
     "abort": {
       "local_mqtt_existing": "Οι ρυθμίσεις του σταθμού δεν άλλαξαν. Επιλέξτε τη σύνδεση συσκευής για αποκλειστικά τοπικό MQTT στους υποστηριζόμενους ανιχνευτές.",
       "local_mqtt_unavailable": "Συνδέστε πρώτα την ενσωμάτωση MQTT του Home Assistant στον διαμεσολαβητή.",
+      "local_mqtt_station_not_connected": "Οι ρυθμίσεις στάλθηκαν· ελέγξτε τη σύνδεση στην εφαρμογή X-Sense.",
       "no_options": "Δεν υπάρχουν επιλογές με δυνατότητα διαμόρφωσης για αυτόν τον λογαριασμό X-Sense.",
       "local_mqtt_configured": "Οι ρυθμίσεις στάλθηκαν· ελέγξτε τη σύνδεση στην εφαρμογή X-Sense."
     }
@@ -919,6 +923,20 @@
     }
   },
   "services": {
+    "start_fire_drill": {
+      "name": "Έναρξη άσκησης πυρκαγιάς",
+      "description": "Αίτημα άσκησης καπνού SBS50 μέσω XS01-M. Απαιτεί cloud και μπορεί να ενεργοποιήσει άλλους συνδεδεμένους ανιχνευτές.",
+      "fields": {
+        "duration": {
+          "name": "Διάρκεια σε δευτερόλεπτα",
+          "description": "Διάρκεια σε δευτερόλεπτα: 30, 60, 90, 120, 180, 300."
+        }
+      }
+    },
+    "stop_fire_drill": {
+      "name": "Διακοπή άσκησης πυρκαγιάς",
+      "description": "Διακοπή της άσκησης SBS50, όχι σίγαση πραγματικού συναγερμού καπνού."
+    },
     "set_night_schedule": {
       "name": "\u039d\u03c5\u03c7\u03c4\u03b5\u03c1\u03b9\u03bd\u03ae \u03bb\u03b5\u03b9\u03c4\u03bf\u03c5\u03c1\u03b3\u03af\u03b1",
       "description": "\u039d\u03c5\u03c7\u03c4\u03b5\u03c1\u03b9\u03bd\u03ae \u03bb\u03b5\u03b9\u03c4\u03bf\u03c5\u03c1\u03b3\u03af\u03b1: \u039a\u03b1\u03c4\u03ac\u03c3\u03c4\u03b1\u03c3\u03b7 \u03b5\u03bd\u03b5\u03c1\u03b3\u03bf\u03c0\u03bf\u03af\u03b7\u03c3\u03b7\u03c2; \u038f\u03c1\u03b1 \u03ad\u03bd\u03b1\u03c1\u03be\u03b7\u03c2 (HH:MM \u03ae HHMM); \u038f\u03c1\u03b1 \u03bb\u03ae\u03be\u03b7\u03c2 (HH:MM \u03ae HHMM); \u0397\u03bc\u03ad\u03c1\u03b5\u03c2 \u03b5\u03b2\u03b4\u03bf\u03bc\u03ac\u03b4\u03b1\u03c2 (1 = \u039a\u03c5\u03c1\u03b9\u03b1\u03ba\u03ae, 7 = \u03a3\u03ac\u03b2\u03b2\u03b1\u03c4\u03bf).",

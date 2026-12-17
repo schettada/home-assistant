@@ -32,6 +32,7 @@ from .entity import (
     device_station_id,
     setup_dynamic_entities,
 )
+from .native_mqtt import NativeMQTTEntity
 from .python_xsense.async_xsense import is_camera_entity
 from .python_xsense.device import Device
 from .python_xsense.entity import Entity
@@ -863,13 +864,18 @@ async def async_setup_entry(
             )
         return devices
 
-    setup_dynamic_entities(entry, coordinator, async_add_entities, _entities)
+    setup_dynamic_entities(entry, coordinator, async_add_entities, _entities, include_local_only=True, native_domain="sensor")
 
 
-class XSenseSensorEntity(XSenseEntity, SensorEntity):
+class XSenseSensorEntity(NativeMQTTEntity, XSenseEntity, SensorEntity):
     """Representation of a xsense device."""
 
     entity_description: XSenseSensorEntityDescription
+    _native_domain = "sensor"
+
+    @property
+    def available(self):
+        return self._native_available() if getattr(self, "_native_local_only", False) else super().available
     _mqtt_child_state_only = True
     _mqtt_parent_availability_independent = True
 
@@ -931,6 +937,8 @@ class XSenseSensorEntity(XSenseEntity, SensorEntity):
     @property
     def native_value(self) -> str | int | float | datetime | None:
         """Return the state of the sensor."""
+        if getattr(self, "_native_local_only", False):
+            return self._native_value()
         device = self._current_entity()
         if device is None:
             return None

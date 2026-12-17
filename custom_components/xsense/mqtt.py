@@ -2,7 +2,6 @@
 
 import asyncio
 import contextlib
-import inspect
 import logging
 from collections import defaultdict, deque
 from collections.abc import AsyncGenerator, Callable, Coroutine
@@ -13,9 +12,6 @@ from typing import Any
 
 import aiohttp
 import paho.mqtt.client as mqtt
-from homeassistant.components.mqtt.client import Subscription, _matcher_for_topic
-from homeassistant.components.mqtt.models import ReceiveMessage
-from homeassistant.components.mqtt.util import EnsureJobAfterCooldown
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import (
     HassJob,
@@ -29,6 +25,12 @@ from homeassistant.util.collection import chunked_or_all
 from homeassistant.util.logging import catch_log_exception
 
 from .errors import xsense_error
+from .mqtt_support import (
+    EnsureJobAfterCooldown,
+    ReceiveMessage,
+    Subscription,
+    matcher_for_topic,
+)
 from .python_xsense.aws_signer import AWSSigner
 from .python_xsense.exceptions import XSenseError
 from .python_xsense.mqtt_helper import MQTTHelper
@@ -58,14 +60,6 @@ def _redact_account_title(title: str) -> str:
     if title.startswith("XSense Account "):
         return "XSense Account <redacted>"
     return title
-
-
-def _subscription_accepts_id() -> bool:
-    """Return whether this Home Assistant version wants subscription_id."""
-    try:
-        return "subscription_id" in inspect.signature(Subscription).parameters
-    except (TypeError, ValueError):
-        return False
 
 
 class XSenseMQTT:
@@ -617,12 +611,9 @@ class XSenseMQTT:
 
         job = HassJob(msg_callback, job_type=job_type)
         is_simple_match = not ("+" in topic or "#" in topic)
-        matcher = None if is_simple_match else _matcher_for_topic(topic)
+        matcher = None if is_simple_match else matcher_for_topic(topic)
 
         self._subscription_id += 1
-        subscription_kwargs = {}
-        if _subscription_accepts_id():
-            subscription_kwargs["subscription_id"] = self._subscription_id
         subscription = Subscription(
             topic,
             is_simple_match,
@@ -630,7 +621,7 @@ class XSenseMQTT:
             job,
             qos,
             encoding,
-            **subscription_kwargs,
+            subscription_id=self._subscription_id,
         )
 
         self._async_track_subscription(subscription)

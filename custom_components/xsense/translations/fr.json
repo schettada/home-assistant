@@ -1,5 +1,19 @@
 {
   "services": {
+    "start_fire_drill": {
+      "name": "Démarrer l’exercice incendie",
+      "description": "Demander un exercice fumée SBS50 via XS01-M. Nécessite le cloud et peut faire sonner d’autres détecteurs liés.",
+      "fields": {
+        "duration": {
+          "name": "Durée en secondes",
+          "description": "Durée en secondes: 30, 60, 90, 120, 180, 300."
+        }
+      }
+    },
+    "stop_fire_drill": {
+      "name": "Arrêter l’exercice incendie",
+      "description": "Arrêter l’exercice SBS50, sans couper une véritable alarme incendie."
+    },
     "set_night_schedule": {
       "name": "Mode nuit",
       "description": "Mode nuit: \u00c9tat d\u2019activation; Heure de d\u00e9but (HH:MM ou HHMM); Heure de fin (HH:MM ou HHMM); Jours (1 = dimanche, 7 = samedi).",
@@ -382,11 +396,13 @@
           "recording_cache_mode": "Lecture uniquement relaie les médias HLS à la demande via Home Assistant sans conserver les clips complets. Le mode de conservation garde des copies locales selon les limites ci-dessous."
         },
         "menu_options": {
+          "backup": "Sauvegarde",
           "recordings": "Enregistrements",
           "local_mqtt": "MQTT local (SBS50)",
           "local_mqtt_device": "Connexion de l’appareil"
         }
       },
+      "backup": {"title":"X-Sense: Sauvegarde","description":"[Sauvegarde](/xsense-backup): Exporter et importer les paramètres.","data":{"backup_panel_enabled":"Afficher le panneau de sauvegarde"}},
       "confirm_recording_media_storage_path": {
         "description": "Le dossier du cache d'enregistrement passera de `{old_path}` à `{new_path}`. Les vidéos et miniatures existantes en cache ne sont pas déplacées automatiquement. Déplacez d'abord les dossiers `hls`, `videos` et `thumbs` existants si vous souhaitez que les anciens enregistrements mis en cache restent disponibles."
       },
@@ -396,7 +412,7 @@
         "data": {
           "station": "Station de base",
           "change_broker": "Modifier les réglages enregistrés du courtier"
-        }
+        , "local_only": "Utiliser uniquement le MQTT local"}
       },
       "local_mqtt_path": {
         "title": "MQTT local (SBS50)",
@@ -432,6 +448,7 @@
     },
     "error": {
       "local_mqtt_unavailable": "Connectez d’abord l’intégration MQTT de Home Assistant au courtier.",
+      "local_mqtt_station_not_connected": "Paramètres envoyés ; vérifiez la connexion dans l’application X-Sense.",
       "local_mqtt_invalid_host": "Saisissez l’adresse IPv4 du courtier, pas un nom d’hôte ni une URL.",
       "invalid_recording_media_path": "Utilisez un dossier sous /media.",
       "local_mqtt_failed": "Impossible de configurer MQTT local."
@@ -439,6 +456,7 @@
     "abort": {
       "local_mqtt_existing": "Les réglages de la station n’ont pas été modifiés. Dans la connexion de l’appareil, choisissez MQTT local uniquement pour les détecteurs compatibles.",
       "local_mqtt_unavailable": "Connectez d’abord l’intégration MQTT de Home Assistant au courtier.",
+      "local_mqtt_station_not_connected": "Paramètres envoyés ; vérifiez la connexion dans l’application X-Sense.",
       "no_options": "Il n'existe aucune option configurable pour ce compte X-Sense.",
       "local_mqtt_configured": "Paramètres envoyés ; vérifiez la connexion dans l’application X-Sense."
     }

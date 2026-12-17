@@ -1,4 +1,5 @@
 const HLS_JS_URL = "/xsense_recordings_static/vendor/hls.light.min.js";
+let playbackUiLibrary;
 
 const TRANSLATIONS = {
   "en": {
@@ -2016,6 +2017,8 @@ class XSenseRecordingsPanel extends HTMLElement {
     this.playbackLoadingKey = "";
     this.hlsInstances = new Map();
     this.hlsLibraryPromise = null;
+    this.playerUI = null;
+    this.pendingPlaybackSeek = null;
     this.handleRouteChange = async () => {
       if (this.deleting) {
         this.selectedClip = null;
@@ -2130,6 +2133,8 @@ class XSenseRecordingsPanel extends HTMLElement {
 
   render() {
     if (this.detached) return;
+    this.playerUI?.();
+    this.playerUI = null;
     const cameras = this.data?.cameras || [];
     const camera = this.camera;
     const clips = this.clips;
@@ -2332,6 +2337,7 @@ class XSenseRecordingsPanel extends HTMLElement {
           padding: 0 2px;
         }
         .viewer-frame {
+          position: relative;
           border: 1px solid var(--divider-color);
           border-radius: 8px;
           background: #000;
@@ -2343,6 +2349,28 @@ class XSenseRecordingsPanel extends HTMLElement {
           background: #000;
           display: block;
         }
+        .video-surface { overflow: hidden; background: #000; }
+        .playback-status {
+          min-height: 24px; padding: 4px 10px; color: #fff; background: #242424;
+          font-size: 13px; overflow-wrap: anywhere;
+        }
+        .playback-status[hidden] { display: none; }
+        .recording-timeline { min-width: 0; display: grid; gap: 8px; }
+        .timeline-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+        .timeline-controls output { margin-inline-end: auto; font-variant-numeric: tabular-nums; }
+        .timeline-rail { position: relative; height: 40px; min-width: 0; }
+        #recording-segments { position: absolute; inset: 14px 0; background: var(--divider-color, #777); pointer-events: none; }
+        #recording-segments span { position: absolute; height: 100%; background: var(--primary-color, #03a9f4); }
+        #recording-seek { appearance: none; position: relative; width: 100%; height: 40px; margin: 0; cursor: pointer; background: transparent; }
+        #recording-seek::-webkit-slider-runnable-track { height: 12px; background: transparent; }
+        #recording-seek::-webkit-slider-thumb { appearance: none; width: 16px; height: 24px; margin-top: -6px; border: 2px solid #fff; border-radius: 3px; background: var(--primary-color, #03a9f4); }
+        #recording-seek::-moz-range-track, #recording-seek::-moz-range-progress { height: 12px; background: transparent; }
+        #recording-seek::-moz-range-thumb { width: 12px; height: 20px; border: 2px solid #fff; border-radius: 3px; background: var(--primary-color, #03a9f4); }
+        .timeline-labels { display: flex; justify-content: space-between; gap: 12px; font-size: 12px; }
+        .timeline-legend { font-size: 12px; color: var(--secondary-text-color); overflow-wrap: anywhere; }
+        .timeline-legend::before { content: ''; display: inline-block; width: 12px; height: 8px; margin-inline-end: 6px; background: var(--primary-color, #03a9f4); }
+        .viewer-frame media-i18n, .viewer-frame video-player { display: contents; }
+        .viewer-frame video-neutral-skin { display: block; width: 100%; min-width: 0; aspect-ratio: 16 / 9; }
         .no-video {
           width: 100%;
           min-width: 0;
@@ -2395,9 +2423,6 @@ class XSenseRecordingsPanel extends HTMLElement {
           }
           .viewer-bar {
             align-items: flex-start;
-          }
-          .viewer-frame {
-            overflow: visible;
           }
           .viewer-details {
             padding-bottom: 10px;
@@ -2466,6 +2491,7 @@ class XSenseRecordingsPanel extends HTMLElement {
     const title = this.shadowRoot.getElementById("viewer-time");
     if (clip && title && this.shadowRoot.getElementById("viewer-video")) {
       title.textContent = `${this.cameraName(clip.entry_id, clip.serial)} - ${this.formatClipTime(clip)}`;
+      this.playerUI?.refresh?.();
       return;
     }
     this.render();
@@ -2489,6 +2515,7 @@ class XSenseRecordingsPanel extends HTMLElement {
       this.shadowRoot.querySelector(selector).replaceWith(template.content.querySelector(selector));
     }
     this.bindEvents();
+    this.playerUI?.refresh?.();
   }
 
   renderBody(clips) {
@@ -2556,14 +2583,79 @@ class XSenseRecordingsPanel extends HTMLElement {
           <button id="delete-viewer" class="icon-button" type="button" title="${this.escape(this.t("deleteCachedRecording"))}" aria-label="${this.escape(this.t("deleteCachedRecording"))}" ${clip.cached ? "" : "disabled"}><ha-icon icon="mdi:delete-outline"></ha-icon></button>
         </div>
         <div class="viewer-frame">
-          ${playbackUrl ? `<video id="viewer-video" controls autoplay playsinline disablepictureinpicture disableremoteplayback controlsList="nodownload noplaybackrate noremoteplayback" preload="auto" ${videoSourceAttrs}></video>` : `<div class="no-video">${this.escape(playbackError || (preparing ? this.t("preparingRecording") : this.t("selectRecordingToPlay")))}</div>`}
+          ${playbackUrl ? `<div class="video-surface"><media-i18n lang="${this.escape(this.language())}"><video-player><video-neutral-skin><video id="viewer-video" controls playsinline disablepictureinpicture disableremoteplayback controlsList="nodownload noplaybackrate noremoteplayback" preload="auto" ${videoSourceAttrs}></video></video-neutral-skin></video-player></media-i18n></div>` : `<div class="no-video">${this.escape(playbackError || (preparing ? this.t("preparingRecording") : this.t("selectRecordingToPlay")))}</div>`}
+          <div id="playback-status" class="playback-status" role="status" hidden></div>
         </div>
+        ${playbackUrl ? this.renderTimeline() : ""}
         <div class="viewer-details">
           <div id="viewer-time" class="title">${this.escape(this.cameraName(clip.entry_id, clip.serial))} - ${this.escape(this.formatClipTime(clip))}</div>
           <div class="sub">${this.escape(this.formatDuration(clip.duration))} - ${this.escape(playbackUrl ? this.t("ready") : preparing ? this.t("preparing") : clip.cached ? this.t("cached") : clip.retained ? this.t("notCached") : this.t("ready"))}${clip.cache_bytes ? ` - ${this.escape(this.formatBytes(clip.cache_bytes))}` : ""}</div>
         </div>
       </div>
     `;
+  }
+
+  playerLabel(key) {
+    const fallback = { timeline: "Recording timeline", recorded: "Recorded video", gap: "No recording at this time",
+      zoomIn: "Zoom in", zoomOut: "Zoom out", reset: "Reset zoom", waiting: "Waiting for video", tap: "Tap play to start" };
+    return window.XSensePlaybackUI?.label?.(this.language(), key) || fallback[key] || key;
+  }
+
+  timelineClips() {
+    return (this.camera?.clips || []).filter(clip => clip.date === this.selectedDate);
+  }
+
+  renderTimeline() {
+    const button = (id, icon, key) => `<button id="${id}" class="icon-button" type="button" title="${this.escape(this.playerLabel(key))}" aria-label="${this.escape(this.playerLabel(key))}"><ha-icon icon="mdi:${icon}"></ha-icon></button>`;
+    return `<section id="recording-timeline" class="recording-timeline">
+      <div class="timeline-controls"><output id="recording-clock"></output>
+        ${button("timeline-out", "minus", "zoomOut")}${button("timeline-in", "plus", "zoomIn")}${button("timeline-reset", "fit-to-screen-outline", "reset")}
+      </div>
+      <div class="timeline-rail"><div id="recording-segments" aria-hidden="true"></div>
+        <input id="recording-seek" type="range" aria-label="${this.escape(this.playerLabel("timeline"))}">
+      </div>
+      <div class="timeline-labels"><span id="recording-start"></span><span id="recording-end"></span></div>
+      <div id="recording-legend" class="timeline-legend">${this.escape(this.playerLabel("recorded"))}</div>
+    </section>`;
+  }
+
+  async attachPlaybackUI(video) {
+    try {
+      if (!window.XSensePlaybackUI) {
+        if (!playbackUiLibrary) playbackUiLibrary = new Promise((resolve, reject) => {
+          const script = document.createElement("script");
+          script.src = "/xsense_recordings_static/recordings-player.js?v=20261212";
+          script.onload = () => { if (window.XSensePlaybackUI) resolve(); else script.onerror(); };
+          script.onerror = () => { script.remove(); playbackUiLibrary = null; reject(new Error("Player unavailable")); };
+          document.head.append(script);
+        });
+        await playbackUiLibrary;
+      }
+      if (this.detached || this.shadowRoot.getElementById("viewer-video") !== video) return;
+      await window.XSensePlaybackUI.attach(this, video);
+    } catch (err) {
+      this.logPanelEvent("player_ui_error", { message: err?.message || String(err) });
+    }
+  }
+
+  async seekRecording(epoch, autoplay) {
+    const clip = window.XSensePlaybackUI?.clipAt(this.timelineClips(), epoch);
+    if (!clip || !Number.isFinite(epoch) || this.deleting || this.detached) return;
+    const offset = epoch - clip.start;
+    const video = this.shadowRoot.getElementById("viewer-video");
+    if (this.selectedClip && this.playbackKey(clip) === this.playbackKey(this.selectedClip) && video) {
+      this.pendingPlaybackSeek = { key: this.playbackKey(clip), offset, autoplay };
+      if (video.readyState >= 1) {
+        const duration = Number.isFinite(video.duration) ? Math.min(clip.end - clip.start, video.duration) : clip.end - clip.start;
+        if (duration > 0) {
+          video.currentTime = Math.max(0, Math.min(duration - 0.05, offset));
+          this.pendingPlaybackSeek = null;
+        }
+      }
+      if (!autoplay) video.pause();
+      return;
+    }
+    await this.openClip(clip, { offset, autoplay });
   }
 
   renderClip(clip) {
@@ -2699,6 +2791,33 @@ class XSenseRecordingsPanel extends HTMLElement {
   afterRender() {
     const video = this.shadowRoot.getElementById("viewer-video");
     if (!video) return;
+    const clip = this.selectedClip;
+    if (!clip) return;
+    const key = this.playbackKey(clip);
+    const autoplay = this.pendingPlaybackSeek?.key === key ? this.pendingPlaybackSeek.autoplay : true;
+    const isCurrent = () => !this.detached && this.shadowRoot.getElementById("viewer-video") === video;
+    const applySeek = () => {
+      const pending = this.pendingPlaybackSeek;
+      if (!isCurrent() || pending?.key !== key || video.readyState < 1) return;
+      const duration = Number.isFinite(video.duration) ? Math.min(clip.end - clip.start, video.duration) : clip.end - clip.start;
+      if (!(duration > 0)) return;
+      video.currentTime = Math.max(0, Math.min(duration - 0.05, pending.offset));
+      this.pendingPlaybackSeek = null;
+      if (!pending.autoplay) video.pause();
+    };
+    video.addEventListener("loadedmetadata", applySeek);
+    video.addEventListener("canplay", applySeek);
+    let mayAdvance = false;
+    video.addEventListener("playing", () => { mayAdvance = true; });
+    video.addEventListener("seeking", () => { mayAdvance = false; });
+    video.addEventListener("seeked", () => { mayAdvance = !video.paused && !video.ended; });
+    video.addEventListener("pause", () => { if (!video.ended) mayAdvance = false; });
+    video.addEventListener("ended", () => {
+      if (!isCurrent() || !video.ended || !mayAdvance || this.pendingPlaybackSeek || video.dataset.advancing) return;
+      const next = window.XSensePlaybackUI?.nextClip(this.timelineClips(), clip);
+      if (next) { mayAdvance = false; video.dataset.advancing = "true"; void this.openClip(next); }
+    });
+    void this.attachPlaybackUI(video);
     this.bindVideoDiagnostics(video);
     this.attachVideoSource(video).catch((err) => {
       if (this.detached || this.shadowRoot.getElementById("viewer-video") !== video) return;
@@ -2709,9 +2828,13 @@ class XSenseRecordingsPanel extends HTMLElement {
         this.render();
       }
     }).then(() => {
-      if (!this.detached && this.shadowRoot.getElementById("viewer-video") === video) return video.play?.();
+      if (!isCurrent()) return;
+      applySeek();
+      if (autoplay) return video.play?.();
+      video.pause?.();
     }).catch((err) => {
       if (this.selectedClip) {
+        if (isCurrent() && err?.name === "NotAllowedError") this.playerUI?.playBlocked?.();
         this.logPanelEvent("video_autoplay_error", this.clipDebugPayload(this.selectedClip, {
           message: err?.message || String(err),
         }));
@@ -2744,7 +2867,7 @@ class XSenseRecordingsPanel extends HTMLElement {
     }
   }
 
-  async openClip(clip) {
+  async openClip(clip, { offset = 0, autoplay = true } = {}) {
     if (this.deleting || this.detached) return;
     this.routeError = "";
     const previousClip = this.selectedClip;
@@ -2754,6 +2877,7 @@ class XSenseRecordingsPanel extends HTMLElement {
     this.selectedCameraKey = this.clipKey(clip);
     this.selectedDate = clip.date || this.selectedDate;
     this.selectedClip = clip;
+    this.pendingPlaybackSeek = { key: this.playbackKey(clip), offset, autoplay };
     const params = new URLSearchParams();
     params.set("entry_id", clip.entry_id);
     params.set("serial", clip.serial);
@@ -2762,7 +2886,9 @@ class XSenseRecordingsPanel extends HTMLElement {
     window.history.pushState({ xsenseRecordingViewer: true }, "", `${window.location.pathname}${window.location.search}#${params.toString()}`);
     this.render();
     await this.prepareClipPlayback(clip);
-    this.render();
+    if (!this.detached && this.selectedClip && this.playbackKey(this.selectedClip) === this.playbackKey(clip)) {
+      this.renderPlaybackUpdate();
+    }
   }
 
   async retryClipPlayback() {
@@ -2987,6 +3113,9 @@ class XSenseRecordingsPanel extends HTMLElement {
   }
 
   disposePlaybackResources() {
+    this.playerUI?.();
+    this.playerUI = null;
+    this.pendingPlaybackSeek = null;
     for (const controller of this.playbackRequests.values()) controller.abort();
     this.playbackRequests.clear();
     this.playbackLoadingKey = "";

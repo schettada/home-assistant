@@ -1,5 +1,19 @@
 {
   "services": {
+    "start_fire_drill": {
+      "name": "Iniciar simulacro de incendio",
+      "description": "Solicitar un simulacro de humo SBS50 mediante XS01-M. Requiere la nube y puede activar otros detectores vinculados.",
+      "fields": {
+        "duration": {
+          "name": "Duración en segundos",
+          "description": "Duración en segundos: 30, 60, 90, 120, 180, 300."
+        }
+      }
+    },
+    "stop_fire_drill": {
+      "name": "Detener simulacro de incendio",
+      "description": "Detener el simulacro SBS50, no silenciar una alarma de humo real."
+    },
     "set_night_schedule": {
       "name": "Modo nocturno",
       "description": "Modo nocturno: Estado de activaci\u00f3n; Hora de inicio (HH:MM o HHMM); Hora de fin (HH:MM o HHMM); D\u00edas (1 = domingo, 7 = s\u00e1bado).",
@@ -382,11 +396,13 @@
           "recording_cache_mode": "Solo reproducción transmite medios HLS a través de Home Assistant bajo demanda sin conservar clips completos. El modo de conservación mantiene copias locales con los límites indicados abajo."
         },
         "menu_options": {
+          "backup": "Copia de seguridad",
           "recordings": "Grabaciones",
           "local_mqtt": "MQTT local (SBS50)",
           "local_mqtt_device": "Conexión del dispositivo"
         }
       },
+      "backup": {"title":"X-Sense: Copia de seguridad","description":"[Copia de seguridad](/xsense-backup): Exportar e importar ajustes.","data":{"backup_panel_enabled":"Mostrar panel de copias de seguridad"}},
       "confirm_recording_media_storage_path": {
         "description": "La carpeta de caché de grabación cambiará de `{old_path}`a `{new_path}`. Los vídeos y miniaturas almacenados en caché existentes no se mueven automáticamente. Mueva primero las carpetas `hls`, `videos`y `thumbs`existentes si desea que las grabaciones antiguas en caché sigan estando disponibles."
       },
@@ -396,7 +412,7 @@
         "data": {
           "station": "Estación base",
           "change_broker": "Cambiar los ajustes guardados del bróker"
-        }
+        , "local_only": "Usar solo MQTT local"}
       },
       "local_mqtt_path": {
         "title": "MQTT local (SBS50)",
@@ -432,6 +448,7 @@
     },
     "error": {
       "local_mqtt_unavailable": "Conecta primero la integración MQTT de Home Assistant al bróker.",
+      "local_mqtt_station_not_connected": "Configuración enviada; comprueba la conexión en la aplicación X-Sense.",
       "local_mqtt_invalid_host": "Introduce la dirección IPv4 del bróker, no un nombre de host ni una URL.",
       "invalid_recording_media_path": "Utilice una carpeta en /media.",
       "local_mqtt_failed": "No se pudo configurar MQTT local."
@@ -439,6 +456,7 @@
     "abort": {
       "local_mqtt_existing": "No se cambiaron los ajustes de la estación. Usa la opción de conexión del dispositivo para activar solo MQTT local en detectores compatibles.",
       "local_mqtt_unavailable": "Conecta primero la integración MQTT de Home Assistant al bróker.",
+      "local_mqtt_station_not_connected": "Configuración enviada; comprueba la conexión en la aplicación X-Sense.",
       "no_options": "No hay opciones configurables para esta cuenta X-Sense.",
       "local_mqtt_configured": "Configuración enviada; comprueba la conexión en la aplicación X-Sense."
     }

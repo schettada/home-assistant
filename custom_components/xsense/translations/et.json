@@ -62,11 +62,13 @@
           "recording_cache_mode": "Ainult taasesitus edastab HLS-meedia nõudmisel Home Assistanti kaudu ilma terveid klippe säilitamata. Säilitamisrežiim hoiab kohalikke koopiaid allolevate piirangute järgi."
         },
         "menu_options": {
+          "backup": "Varukoopia",
           "recordings": "Salvestised",
           "local_mqtt": "Kohalik MQTT (SBS50)",
           "local_mqtt_device": "Seadme ühendus"
         }
       },
+      "backup": {"title":"X-Sense: Varukoopia","description":"[Varukoopia](/xsense-backup): Seadete eksportimine ja importimine.","data":{"backup_panel_enabled":"Kuva varunduspaneel"}},
       "confirm_recording_media_storage_path": {
         "description": "Salvestamise vahemälu kaust muudetakse kaustast `{old_path}` kaustaks `{new_path}`. Olemasolevaid vahemällu salvestatud videoid ja pisipilte ei teisaldata automaatselt. Kui soovite, et vanad vahemällu salvestatud salvestised jääksid kättesaadavaks, teisaldage esmalt olemasolevad kaustad `hls`, `videos` ja `thumbs`."
       },
@@ -76,7 +78,7 @@
         "data": {
           "station": "Tugijaam",
           "change_broker": "Muuda salvestatud maakleri seadeid"
-        }
+        , "local_only": "Kasuta ainult kohalikku MQTT-d"}
       },
       "local_mqtt_path": {
         "title": "Kohalik MQTT (SBS50)",
@@ -112,6 +114,7 @@
     },
     "error": {
       "local_mqtt_unavailable": "Ühenda Home Assistanti MQTT-integratsioon esmalt maakleriga.",
+      "local_mqtt_station_not_connected": "Seaded saadetud; kontrollige ühendust X-Sense’i rakenduses.",
       "local_mqtt_invalid_host": "Sisesta maakleri IPv4-aadress, mitte hostinimi ega URL.",
       "invalid_recording_media_path": "Kasutage /media all olevat kausta.",
       "local_mqtt_failed": "Kohaliku MQTT seadistamine ebaõnnestus."
@@ -119,6 +122,7 @@
     "abort": {
       "local_mqtt_existing": "Jaama seadeid ei muudetud. Toetatud andurite puhul vali seadme ühenduse alt ainult kohalik MQTT.",
       "local_mqtt_unavailable": "Ühenda Home Assistanti MQTT-integratsioon esmalt maakleriga.",
+      "local_mqtt_station_not_connected": "Seaded saadetud; kontrollige ühendust X-Sense’i rakenduses.",
       "no_options": "Selle X-Sense konto jaoks pole konfigureeritavaid valikuid.",
       "local_mqtt_configured": "Seaded saadetud; kontrollige ühendust X-Sense’i rakenduses."
     }
@@ -919,6 +923,20 @@
     }
   },
   "services": {
+    "start_fire_drill": {
+      "name": "Käivita tulekahjuõppus",
+      "description": "Taotle SBS50 suitsuõppust XS01-M kaudu. Vajab pilve ja võib käivitada teisi ühendatud andureid.",
+      "fields": {
+        "duration": {
+          "name": "Kestus sekundites",
+          "description": "Kestus sekundites: 30, 60, 90, 120, 180, 300."
+        }
+      }
+    },
+    "stop_fire_drill": {
+      "name": "Peata tulekahjuõppus",
+      "description": "Peata SBS50 õppus, mitte tegelik suitsualarm."
+    },
     "set_night_schedule": {
       "name": "\u00d6\u00f6re\u017eiim",
       "description": "\u00d6\u00f6re\u017eiim: Lubatud olek; Algusaeg (HH:MM v\u00f5i HHMM); L\u00f5puaeg (HH:MM v\u00f5i HHMM); N\u00e4dalap\u00e4evad (1 = p\u00fchap\u00e4ev, 7 = laup\u00e4ev).",

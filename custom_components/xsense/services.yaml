@@ -1,3 +1,27 @@
+start_fire_drill:
+  name: Start fire drill
+  description: Request an SBS50 smoke drill through an XS01-M fire-drill button. This can sound other compatible alarms connected to the station, not just the selected detector. Requires cloud access and reported drill support.
+  target:
+    entity:
+      integration: xsense
+      domain: button
+  fields:
+    duration:
+      name: Duration
+      description: Drill duration in seconds, matching the X-Sense app.
+      default: "30"
+      selector:
+        select:
+          options: ["30", "60", "90", "120", "180", "300"]
+
+stop_fire_drill:
+  name: Stop fire drill
+  description: Request that the SBS50 stop the smoke drill. Select an XS01-M fire-drill button, including for a drill started in the X-Sense app. This is not a command to silence a real smoke alarm.
+  target:
+    entity:
+      integration: xsense
+      domain: button
+
 set_night_schedule:
   name: Set detector night schedule
   description: Set the hours and days for the detector's night mode.

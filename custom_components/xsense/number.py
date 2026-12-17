@@ -21,6 +21,7 @@ from .entity import (
     setup_dynamic_entities,
 )
 from .errors import xsense_error
+from .native_mqtt import NativeMQTTEntity
 from .python_xsense.async_xsense import STH0C_SERVER_SETTING_KEYS, is_camera_entity
 from .python_xsense.device import Device
 from .python_xsense.entity import Entity
@@ -565,14 +566,15 @@ async def async_setup_entry(
             add_numbers(dev, child=True)
         return devices
 
-    setup_dynamic_entities(entry, coordinator, async_add_entities, _entities)
+    setup_dynamic_entities(entry, coordinator, async_add_entities, _entities, include_local_only=True, native_domain="number")
 
 
-class XSenseNumberEntity(XSenseEntity, NumberEntity):
+class XSenseNumberEntity(NativeMQTTEntity, XSenseEntity, NumberEntity):
     """Numeric settings for X-Sense devices."""
 
     _mqtt_child_state_only = True
     entity_description: XSenseNumberEntityDescription
+    _native_domain = "number"
 
     def __init__(
         self,
@@ -596,6 +598,8 @@ class XSenseNumberEntity(XSenseEntity, NumberEntity):
     @property
     def available(self) -> bool:
         """Return if this control can be used."""
+        if getattr(self, "_native_local_only", False):
+            return self._native_available()
         entity = self._current_entity()
         return (
             entity is not None
@@ -606,12 +610,38 @@ class XSenseNumberEntity(XSenseEntity, NumberEntity):
     @property
     def native_value(self) -> float | None:
         """Return the number value."""
+        if getattr(self, "_native_local_only", False):
+            return self._native_value()
         entity = self._current_entity()
         if entity is None:
             return None
         if self.entity_description.shadow_array_key:
             return _shadow_array_value(entity, self.entity_description)
         return safe_float(entity.data.get(self.entity_description.data_key))
+
+    @property
+    def capability_attributes(self):
+        if getattr(self, "_native_local_only", False) and any(
+            self._native_attribute(key) is None for key in ("min", "max", "step")
+        ):
+            return {}
+        return super().capability_attributes
+
+    @property
+    def native_min_value(self):
+        return self._native_attribute("min") if getattr(self, "_native_local_only", False) else super().native_min_value
+
+    @property
+    def native_unit_of_measurement(self):
+        return self._native_attribute("unit_of_measurement") if getattr(self, "_native_local_only", False) else super().native_unit_of_measurement
+
+    @property
+    def native_max_value(self):
+        return self._native_attribute("max") if getattr(self, "_native_local_only", False) else super().native_max_value
+
+    @property
+    def native_step(self):
+        return self._native_attribute("step") if getattr(self, "_native_local_only", False) else super().native_step
 
     @property
     def extra_state_attributes(self) -> dict | None:
@@ -627,6 +657,12 @@ class XSenseNumberEntity(XSenseEntity, NumberEntity):
 
     async def async_set_native_value(self, value: float) -> None:
         """Write the X-Sense numeric setting."""
+        parsed_value = safe_float(value)
+        if parsed_value is None:
+            raise xsense_error("unsupported_option", option=value)
+        if getattr(self, "_native_local_only", False) or getattr(self._current_entity(), "local_mqtt_only", False):
+            await self._native_command("set_value", {"value": parsed_value})
+            return
         entity = self._current_entity()
         if entity is None or not self.entity_description.exists_fn(entity):
             raise xsense_error("entity_unavailable")

@@ -62,11 +62,13 @@
           "recording_cache_mode": "Alleen afspelen stuurt HLS-media op aanvraag via Home Assistant door zonder volledige clips te bewaren. De bewaarmodus houdt lokale kopieën bij volgens de onderstaande limieten."
         },
         "menu_options": {
+          "backup": "Reservekopie",
           "recordings": "Opnamen",
           "local_mqtt": "Lokale MQTT (SBS50)",
           "local_mqtt_device": "Apparaatverbinding"
         }
       },
+      "backup": {"title":"X-Sense: Reservekopie","description":"[Reservekopie](/xsense-backup): Instellingen exporteren en importeren.","data":{"backup_panel_enabled":"Back-uppaneel tonen"}},
       "confirm_recording_media_storage_path": {
         "description": "De map voor de opnamecache verandert van `{old_path}` in `{new_path}`. Bestaande video's en thumbnails in de cache worden niet automatisch verplaatst. Verplaats eerst de bestaande mappen `hls`, `videos` en `thumbs` als u wilt dat oude opnamen in de cache beschikbaar blijven."
       },
@@ -76,7 +78,7 @@
         "data": {
           "station": "Basisstation",
           "change_broker": "Opgeslagen brokerinstellingen wijzigen"
-        }
+        , "local_only": "Alleen lokale MQTT gebruiken"}
       },
       "local_mqtt_path": {
         "title": "Lokale MQTT (SBS50)",
@@ -112,6 +114,7 @@
     },
     "error": {
       "local_mqtt_unavailable": "Verbind eerst de MQTT-integratie van Home Assistant met de broker.",
+      "local_mqtt_station_not_connected": "Instellingen verzonden; controleer de verbinding in de X-Sense-app.",
       "local_mqtt_invalid_host": "Vul het IPv4-adres van de broker in, geen hostnaam of URL.",
       "invalid_recording_media_path": "Gebruik een map onder /media.",
       "local_mqtt_failed": "Lokale MQTT kon niet worden ingesteld."
@@ -119,6 +122,7 @@
     "abort": {
       "local_mqtt_existing": "De stationsinstellingen zijn niet gewijzigd. Kies bij apparaatverbinding voor alleen lokale MQTT op ondersteunde melders.",
       "local_mqtt_unavailable": "Verbind eerst de MQTT-integratie van Home Assistant met de broker.",
+      "local_mqtt_station_not_connected": "Instellingen verzonden; controleer de verbinding in de X-Sense-app.",
       "no_options": "Er zijn geen configureerbare opties voor dit X-Sense-account.",
       "local_mqtt_configured": "Instellingen verzonden; controleer de verbinding in de X-Sense-app."
     }
@@ -919,6 +923,20 @@
     }
   },
   "services": {
+    "start_fire_drill": {
+      "name": "Brandoefening starten",
+      "description": "Vraag een SBS50-rookoefening aan via XS01-M. Vereist de cloud en kan andere gekoppelde melders laten afgaan.",
+      "fields": {
+        "duration": {
+          "name": "Duur in seconden",
+          "description": "Duur in seconden: 30, 60, 90, 120, 180, 300."
+        }
+      }
+    },
+    "stop_fire_drill": {
+      "name": "Brandoefening stoppen",
+      "description": "Stop de SBS50-oefening, niet een echte rookmelding."
+    },
     "set_night_schedule": {
       "name": "Nachtmodus",
       "description": "Nachtmodus: Ingeschakelde status; Begintijd (HH:MM of HHMM); Eindtijd (HH:MM of HHMM); Weekdagen (1 = zondag, 7 = zaterdag).",

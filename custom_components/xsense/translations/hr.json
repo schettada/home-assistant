@@ -62,11 +62,13 @@
           "recording_cache_mode": "Samo reprodukcija prosljeđuje HLS medije kroz Home Assistant na zahtjev bez čuvanja cijelih isječaka. Način čuvanja zadržava lokalne kopije prema ograničenjima u nastavku."
         },
         "menu_options": {
+          "backup": "Sigurnosna kopija",
           "recordings": "Snimke",
           "local_mqtt": "Lokalni MQTT (SBS50)",
           "local_mqtt_device": "Veza uređaja"
         }
       },
+      "backup": {"title":"X-Sense: Sigurnosna kopija","description":"[Sigurnosna kopija](/xsense-backup): Izvoz i uvoz postavki.","data":{"backup_panel_enabled":"Prikaži ploču sigurnosnih kopija"}},
       "confirm_recording_media_storage_path": {
         "description": "Mapa predmemorije snimanja promijenit će se iz `{old_path}` u `{new_path}`. Postojeći predmemorirani videozapisi i minijature ne premještaju se automatski. Najprije premjestite postojeće mape `hls`, `videos` i `thumbs` ako želite da stare predmemorirane snimke ostanu dostupne."
       },
@@ -76,7 +78,7 @@
         "data": {
           "station": "Bazna stanica",
           "change_broker": "Promijeni spremljene postavke posrednika"
-        }
+        , "local_only": "Koristi samo lokalni MQTT"}
       },
       "local_mqtt_path": {
         "title": "Lokalni MQTT (SBS50)",
@@ -112,6 +114,7 @@
     },
     "error": {
       "local_mqtt_unavailable": "Prvo povežite MQTT integraciju Home Assistanta s posrednikom.",
+      "local_mqtt_station_not_connected": "Postavke su poslane; provjerite vezu u aplikaciji X-Sense.",
       "local_mqtt_invalid_host": "Unesite IPv4 adresu posrednika, ne naziv računala ili URL.",
       "invalid_recording_media_path": "Koristite mapu ispod /media.",
       "local_mqtt_failed": "Lokalni MQTT nije moguće postaviti."
@@ -119,6 +122,7 @@
     "abort": {
       "local_mqtt_existing": "Postavke stanice nisu promijenjene. U postavkama veze uređaja odaberite samo lokalni MQTT za podržane detektore.",
       "local_mqtt_unavailable": "Prvo povežite MQTT integraciju Home Assistanta s posrednikom.",
+      "local_mqtt_station_not_connected": "Postavke su poslane; provjerite vezu u aplikaciji X-Sense.",
       "no_options": "Nema konfigurabilnih opcija za ovaj X-Sense račun.",
       "local_mqtt_configured": "Postavke su poslane; provjerite vezu u aplikaciji X-Sense."
     }
@@ -919,6 +923,20 @@
     }
   },
   "services": {
+    "start_fire_drill": {
+      "name": "Pokreni protupožarnu vježbu",
+      "description": "Zatraži dimnu vježbu SBS50 putem XS01-M. Zahtijeva oblak i može aktivirati druge povezane detektore.",
+      "fields": {
+        "duration": {
+          "name": "Trajanje u sekundama",
+          "description": "Trajanje u sekundama: 30, 60, 90, 120, 180, 300."
+        }
+      }
+    },
+    "stop_fire_drill": {
+      "name": "Zaustavi protupožarnu vježbu",
+      "description": "Zaustavi vježbu SBS50, ne utišavaj pravi dimni alarm."
+    },
     "set_night_schedule": {
       "name": "No\u0107ni na\u010din rada",
       "description": "No\u0107ni na\u010din rada: Omogu\u0107eno stanje; Vrijeme po\u010detka (HH:MM ili HHMM); Vrijeme zavr\u0161etka (HH:MM ili HHMM); Dani u tjednu (1 = nedjelja, 7 = subota).",

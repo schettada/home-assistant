@@ -62,11 +62,13 @@
           "recording_cache_mode": "Yalnızca oynatma modu, tam klipleri saklamadan HLS medyasını istek üzerine Home Assistant üzerinden aktarır. Saklama modu aşağıdaki sınırlara göre yerel kopyaları tutar."
         },
         "menu_options": {
+          "backup": "Yedekleme",
           "recordings": "Kayıtlar",
           "local_mqtt": "Yerel MQTT (SBS50)",
           "local_mqtt_device": "Cihaz bağlantısı"
         }
       },
+      "backup": {"title":"X-Sense: Yedekleme","description":"[Yedekleme](/xsense-backup): Ayarları dışa ve içe aktarın.","data":{"backup_panel_enabled":"Yedekleme panelini göster"}},
       "confirm_recording_media_storage_path": {
         "description": "Kayıt önbelleği klasörü `{old_path}` yerine `{new_path}` olarak değişecektir. Önbelleğe alınmış mevcut videolar ve küçük resimler otomatik olarak taşınmaz. Önbelleğe alınmış eski kayıtların kullanılabilir kalmasını istiyorsanız önce mevcut `hls`, `videos` ve `thumbs` klasörlerini taşıyın."
       },
@@ -76,7 +78,7 @@
         "data": {
           "station": "Baz istasyonu",
           "change_broker": "Kayıtlı aracı ayarlarını değiştir"
-        }
+        , "local_only": "Yalnızca yerel MQTT kullan"}
       },
       "local_mqtt_path": {
         "title": "Yerel MQTT (SBS50)",
@@ -112,6 +114,7 @@
     },
     "error": {
       "local_mqtt_unavailable": "Önce Home Assistant MQTT entegrasyonunu aracıya bağlayın.",
+      "local_mqtt_station_not_connected": "Ayarlar gönderildi; bağlantıyı X-Sense uygulamasında kontrol edin.",
       "local_mqtt_invalid_host": "Ana makine adı veya URL değil, aracının IPv4 adresini girin.",
       "invalid_recording_media_path": "/media altında bir klasör kullanın.",
       "local_mqtt_failed": "Yerel MQTT yapılandırılamadı."
@@ -119,6 +122,7 @@
     "abort": {
       "local_mqtt_existing": "İstasyon ayarları değiştirilmedi. Desteklenen dedektörlerde yalnızca yerel MQTT kullanmak için cihaz bağlantısı ayarını seçin.",
       "local_mqtt_unavailable": "Önce Home Assistant MQTT entegrasyonunu aracıya bağlayın.",
+      "local_mqtt_station_not_connected": "Ayarlar gönderildi; bağlantıyı X-Sense uygulamasında kontrol edin.",
       "no_options": "Bu X-Sense hesabı için yapılandırılabilir seçenek yok.",
       "local_mqtt_configured": "Ayarlar gönderildi; bağlantıyı X-Sense uygulamasında kontrol edin."
     }
@@ -919,6 +923,20 @@
     }
   },
   "services": {
+    "start_fire_drill": {
+      "name": "Yangın tatbikatını başlat",
+      "description": "XS01-M üzerinden SBS50 duman tatbikatı isteyin. Bulut gerekir ve diğer bağlı dedektörler de çalabilir.",
+      "fields": {
+        "duration": {
+          "name": "Saniye cinsinden süre",
+          "description": "Saniye cinsinden süre: 30, 60, 90, 120, 180, 300."
+        }
+      }
+    },
+    "stop_fire_drill": {
+      "name": "Yangın tatbikatını durdur",
+      "description": "SBS50 tatbikatını durdurur; gerçek duman alarmını susturmaz."
+    },
     "set_night_schedule": {
       "name": "Gece modu",
       "description": "Gece modu: Etkinlik durumu; Ba\u015flang\u0131\u00e7 saati (HH:MM veya HHMM); Biti\u015f saati (HH:MM veya HHMM); Haftan\u0131n g\u00fcnleri (1 = Pazar, 7 = Cumartesi).",

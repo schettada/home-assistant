@@ -725,12 +725,17 @@ def parse_signal_message(raw: str | bytes) -> tuple[str | None, Any]:
     except (TypeError, json.JSONDecodeError):
         return None, raw
 
+    if not isinstance(data, dict):
+        return None, raw
+
     event = (
         data.get("messageType")
         or data.get("event")
         or data.get("type")
         or data.get("method")
     )
+    if not isinstance(event, str):
+        return None, raw
     payload: Any = _signal_payload(data)
     if isinstance(payload, str) and event == "SDP_ANSWER":
         with suppress(Exception):

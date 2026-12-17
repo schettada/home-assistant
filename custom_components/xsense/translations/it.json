@@ -62,11 +62,13 @@
           "recording_cache_mode": "Solo riproduzione inoltra i contenuti HLS tramite Home Assistant su richiesta senza conservare i clip completi. La modalità conservazione mantiene copie locali usando i limiti indicati sotto."
         },
         "menu_options": {
+          "backup": "Copia di sicurezza",
           "recordings": "Registrazioni",
           "local_mqtt": "MQTT locale (SBS50)",
           "local_mqtt_device": "Connessione del dispositivo"
         }
       },
+      "backup": {"title":"X-Sense: Copia di sicurezza","description":"[Copia di sicurezza](/xsense-backup): Esporta e importa le impostazioni.","data":{"backup_panel_enabled":"Mostra pannello di backup"}},
       "confirm_recording_media_storage_path": {
         "description": "La cartella della cache di registrazione cambierà da `{old_path}` a `{new_path}`. I video e le miniature esistenti memorizzati nella cache non vengono spostati automaticamente. Se desideri che le vecchie registrazioni memorizzate nella cache rimangano disponibili, sposta prima le cartelle `hls`, `videos` e `thumbs` esistenti."
       },
@@ -76,7 +78,7 @@
         "data": {
           "station": "Stazione base",
           "change_broker": "Modifica le impostazioni salvate del broker"
-        }
+        , "local_only": "Usa solo MQTT locale"}
       },
       "local_mqtt_path": {
         "title": "MQTT locale (SBS50)",
@@ -112,6 +114,7 @@
     },
     "error": {
       "local_mqtt_unavailable": "Collega prima l’integrazione MQTT di Home Assistant al broker.",
+      "local_mqtt_station_not_connected": "Impostazioni inviate; verifica la connessione nell’app X-Sense.",
       "local_mqtt_invalid_host": "Inserisci l’indirizzo IPv4 del broker, non un nome host o un URL.",
       "invalid_recording_media_path": "Utilizza una cartella in /media.",
       "local_mqtt_failed": "Impossibile configurare MQTT locale."
@@ -119,6 +122,7 @@
     "abort": {
       "local_mqtt_existing": "Le impostazioni della stazione sono rimaste invariate. Nella connessione del dispositivo puoi scegliere solo MQTT locale per i rilevatori compatibili.",
       "local_mqtt_unavailable": "Collega prima l’integrazione MQTT di Home Assistant al broker.",
+      "local_mqtt_station_not_connected": "Impostazioni inviate; verifica la connessione nell’app X-Sense.",
       "no_options": "Non sono presenti opzioni configurabili per questo account X-Sense.",
       "local_mqtt_configured": "Impostazioni inviate; verifica la connessione nell’app X-Sense."
     }
@@ -919,6 +923,20 @@
     }
   },
   "services": {
+    "start_fire_drill": {
+      "name": "Avvia esercitazione antincendio",
+      "description": "Richiede un’esercitazione fumo SBS50 tramite XS01-M. Serve il cloud e possono suonare altri rilevatori collegati.",
+      "fields": {
+        "duration": {
+          "name": "Durata in secondi",
+          "description": "Durata in secondi: 30, 60, 90, 120, 180, 300."
+        }
+      }
+    },
+    "stop_fire_drill": {
+      "name": "Ferma esercitazione antincendio",
+      "description": "Ferma l’esercitazione SBS50, senza silenziare un vero allarme fumo."
+    },
     "set_night_schedule": {
       "name": "Modalit\u00e0 notturna",
       "description": "Modalit\u00e0 notturna: Stato di abilitazione; Ora di inizio (HH:MM o HHMM); Ora di fine (HH:MM o HHMM); Giorni della settimana (1 = domenica, 7 = sabato).",

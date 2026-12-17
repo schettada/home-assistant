@@ -62,11 +62,13 @@
           "recording_cache_mode": "केवल प्लेबैक पूरे क्लिप सहेजे बिना मांग पर HLS मीडिया को Home Assistant के माध्यम से प्रॉक्सी करता है। रिकॉर्डिंग रखने वाला मोड नीचे की सीमाओं के अनुसार स्थानीय प्रतियां रखता है।"
         },
         "menu_options": {
+          "backup": "बैकअप",
           "recordings": "रिकॉर्डिंग",
           "local_mqtt": "स्थानीय MQTT (SBS50)",
           "local_mqtt_device": "डिवाइस कनेक्शन"
         }
       },
+      "backup": {"title":"X-Sense: बैकअप","description":"[बैकअप](/xsense-backup): सेटिंग्स निर्यात और आयात करें।","data":{"backup_panel_enabled":"बैकअप पैनल दिखाएँ"}},
       "confirm_recording_media_storage_path": {
         "description": "रिकॉर्डिंग कैश फ़ोल्डर `{old_path}` से `{new_path}` में बदल जाएगा। मौजूदा कैश्ड वीडियो और थंबनेल स्वचालित रूप से स्थानांतरित नहीं होते हैं। यदि आप चाहते हैं कि पुरानी कैश्ड रिकॉर्डिंग उपलब्ध रहे तो पहले मौजूदा `hls`, `videos` और `thumbs` फ़ोल्डर्स को स्थानांतरित करें।"
       },
@@ -76,7 +78,7 @@
         "data": {
           "station": "बेस स्टेशन",
           "change_broker": "सहेजी गई ब्रोकर सेटिंग बदलें"
-        }
+        , "local_only": "सिर्फ़ स्थानीय MQTT का उपयोग करें"}
       },
       "local_mqtt_path": {
         "title": "स्थानीय MQTT (SBS50)",
@@ -112,6 +114,7 @@
     },
     "error": {
       "local_mqtt_unavailable": "पहले Home Assistant के MQTT इंटीग्रेशन को ब्रोकर से जोड़ें।",
+      "local_mqtt_station_not_connected": "सेटिंग भेज दी गई; X-Sense ऐप में कनेक्शन जाँचें।",
       "local_mqtt_invalid_host": "ब्रोकर का IPv4 पता डालें, होस्टनाम या URL नहीं।",
       "invalid_recording_media_path": "/media के अंतर्गत एक फ़ोल्डर का उपयोग करें।",
       "local_mqtt_failed": "स्थानीय MQTT सेट नहीं हो सका।"
@@ -119,6 +122,7 @@
     "abort": {
       "local_mqtt_existing": "स्टेशन की सेटिंग नहीं बदली गई। समर्थित डिटेक्टर के लिए डिवाइस कनेक्शन में केवल स्थानीय MQTT चुनें।",
       "local_mqtt_unavailable": "पहले Home Assistant के MQTT इंटीग्रेशन को ब्रोकर से जोड़ें।",
+      "local_mqtt_station_not_connected": "सेटिंग भेज दी गई; X-Sense ऐप में कनेक्शन जाँचें।",
       "no_options": "इस X-Sense खाते के लिए कोई कॉन्फ़िगर करने योग्य विकल्प नहीं हैं।",
       "local_mqtt_configured": "सेटिंग भेज दी गई; X-Sense ऐप में कनेक्शन जाँचें।"
     }
@@ -919,6 +923,20 @@
     }
   },
   "services": {
+    "start_fire_drill": {
+      "name": "अग्नि अभ्यास शुरू करें",
+      "description": "XS01-M से SBS50 धुआँ अभ्यास का अनुरोध करें। क्लाउड आवश्यक है और अन्य जुड़े डिटेक्टर भी बज सकते हैं।",
+      "fields": {
+        "duration": {
+          "name": "अवधि सेकंड में",
+          "description": "अवधि सेकंड में: 30, 60, 90, 120, 180, 300."
+        }
+      }
+    },
+    "stop_fire_drill": {
+      "name": "अग्नि अभ्यास रोकें",
+      "description": "SBS50 अभ्यास रोकें, वास्तविक धुआँ अलार्म को शांत न करें।"
+    },
     "set_night_schedule": {
       "name": "\u0930\u093e\u0924\u094d\u0930\u093f \u092e\u094b\u0921",
       "description": "\u0930\u093e\u0924\u094d\u0930\u093f \u092e\u094b\u0921: \u0938\u0915\u094d\u0937\u092e \u0938\u094d\u0925\u093f\u0924\u093f; \u0906\u0930\u0902\u092d \u0938\u092e\u092f (HH:MM \u092f\u093e HHMM); \u0938\u092e\u093e\u092a\u094d\u0924\u093f \u0938\u092e\u092f (HH:MM \u092f\u093e HHMM); \u0938\u092a\u094d\u0924\u093e\u0939 \u0915\u0947 \u0926\u093f\u0928 (1 = \u0930\u0935\u093f\u0935\u093e\u0930, 7 = \u0936\u0928\u093f\u0935\u093e\u0930).",

@@ -62,11 +62,13 @@
           "recording_cache_mode": "Pouze přehrávání předává média HLS na vyžádání přes Home Assistant bez uchovávání celých klipů. Režim uchovávání ukládá místní kopie podle níže uvedených limitů."
         },
         "menu_options": {
+          "backup": "Záloha",
           "recordings": "Nahrávky",
           "local_mqtt": "Místní MQTT (SBS50)",
           "local_mqtt_device": "Připojení zařízení"
         }
       },
+      "backup": {"title":"X-Sense: Záloha","description":"[Záloha](/xsense-backup): Export a import nastavení.","data":{"backup_panel_enabled":"Zobrazit panel zálohování"}},
       "confirm_recording_media_storage_path": {
         "description": "Složka mezipaměti záznamů se změní z `{old_path}` na `{new_path}`. Stávající videa a miniatury uložené v mezipaměti se nepřesouvají automaticky. Pokud chcete, aby staré nahrávky uložené v mezipaměti zůstaly dostupné, přesuňte nejprve existující složky `hls`, `videos` a `thumbs`."
       },
@@ -76,7 +78,7 @@
         "data": {
           "station": "Základnová stanice",
           "change_broker": "Změnit uložené nastavení brokeru"
-        }
+        , "local_only": "Používat pouze místní MQTT"}
       },
       "local_mqtt_path": {
         "title": "Místní MQTT (SBS50)",
@@ -112,6 +114,7 @@
     },
     "error": {
       "local_mqtt_unavailable": "Nejprve připojte integraci MQTT v Home Assistant k brokeru.",
+      "local_mqtt_station_not_connected": "Nastavení odesláno; ověřte připojení v aplikaci X-Sense.",
       "local_mqtt_invalid_host": "Zadejte IPv4 adresu brokeru, nikoli název hostitele ani URL.",
       "invalid_recording_media_path": "Použijte složku pod /media.",
       "local_mqtt_failed": "Místní MQTT nelze nastavit."
@@ -119,6 +122,7 @@
     "abort": {
       "local_mqtt_existing": "Nastavení stanice zůstalo beze změny. Podporované detektory lze přepnout na místní MQTT v nastavení připojení zařízení.",
       "local_mqtt_unavailable": "Nejprve připojte integraci MQTT v Home Assistant k brokeru.",
+      "local_mqtt_station_not_connected": "Nastavení odesláno; ověřte připojení v aplikaci X-Sense.",
       "no_options": "Pro tento účet X-Sense neexistují žádné konfigurovatelné možnosti.",
       "local_mqtt_configured": "Nastavení odesláno; ověřte připojení v aplikaci X-Sense."
     }
@@ -919,6 +923,20 @@
     }
   },
   "services": {
+    "start_fire_drill": {
+      "name": "Spustit požární cvičení",
+      "description": "Vyžádat kouřové cvičení SBS50 přes XS01-M. Vyžaduje cloud a může spustit další připojené detektory.",
+      "fields": {
+        "duration": {
+          "name": "Doba v sekundách",
+          "description": "Doba v sekundách: 30, 60, 90, 120, 180, 300."
+        }
+      }
+    },
+    "stop_fire_drill": {
+      "name": "Zastavit požární cvičení",
+      "description": "Zastavit cvičení SBS50, nikoli ztišit skutečný kouřový alarm."
+    },
     "set_night_schedule": {
       "name": "No\u010dn\u00ed re\u017eim",
       "description": "No\u010dn\u00ed re\u017eim: Stav povolen\u00ed; \u010cas za\u010d\u00e1tku (HH:MM nebo HHMM); \u010cas konce (HH:MM nebo HHMM); Dny v t\u00fddnu (1 = ned\u011ble, 7 = sobota).",

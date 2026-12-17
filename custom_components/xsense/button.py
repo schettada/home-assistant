@@ -6,10 +6,13 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from functools import partial
 
+import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.components.button import ButtonEntity, ButtonEntityDescription
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import entity_platform
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN, LOGGER
@@ -21,7 +24,9 @@ from .entity import (
     setup_dynamic_entities,
 )
 from .errors import xsense_error
+from .native_mqtt import NativeMQTTEntity
 from .python_xsense.async_xsense import (
+    FIRE_DRILL_DURATIONS,
     AsyncXSense,
     is_camera_entity,
     supports_co_peak_reset,
@@ -135,6 +140,16 @@ async def async_setup_entry(
 ) -> None:
     """Set up the xsense button entry."""
     coordinator: XSenseDataUpdateCoordinator = hass.data[DOMAIN][entry.entry_id]
+    platform = entity_platform.current_platform.get()
+    if platform is not None:
+        platform.async_register_entity_service(
+            "start_fire_drill",
+            {vol.Optional("duration", default=30): vol.All(
+                cv.string, vol.In([str(value) for value in FIRE_DRILL_DURATIONS]), vol.Coerce(int)
+            )},
+            "async_start_fire_drill",
+        )
+        platform.async_register_entity_service("stop_fire_drill", {}, "async_stop_fire_drill")
 
     def _entities(should_add, discovery_devices) -> list[Device]:
         devices: list[Device] = []
@@ -154,14 +169,15 @@ async def async_setup_entry(
             )
         return devices
 
-    setup_dynamic_entities(entry, coordinator, async_add_entities, _entities)
+    setup_dynamic_entities(entry, coordinator, async_add_entities, _entities, include_local_only=True, native_domain="button")
 
 
-class XSenseButtonEntity(XSenseEntity, ButtonEntity):
+class XSenseButtonEntity(NativeMQTTEntity, XSenseEntity, ButtonEntity):
     """Buttons for xsense."""
 
     _mqtt_child_state_only = True
     entity_description: XSenseButtonEntityDescription
+    _native_domain = "button"
 
     def __init__(
         self,
@@ -180,6 +196,8 @@ class XSenseButtonEntity(XSenseEntity, ButtonEntity):
     @property
     def available(self) -> bool:
         """Return if this control can be used."""
+        if getattr(self, "_native_local_only", False):
+            return self._native_available()
         device = self._current_entity()
         return (
             device is not None
@@ -188,8 +206,27 @@ class XSenseButtonEntity(XSenseEntity, ButtonEntity):
             and self.entity_description.available_fn(device)
         )
 
+    async def _async_request_drill(self, *, active: bool, duration: int = 30) -> None:
+        device = self._current_entity()
+        if getattr(self, "_native_local_only", False) or getattr(device, "local_mqtt_only", False):
+            raise xsense_error("entity_unavailable")
+        if device is None or self.entity_description.key != "fire_drill" or not self.available:
+            raise xsense_error("entity_unavailable")
+        await self.coordinator.xsense.request_xs01m_drill(device, duration=duration, active=active)
+
+    async def async_start_fire_drill(self, duration: int = 30) -> None:
+        """Request the station-scoped smoke drill with an APK-supported duration."""
+        await self._async_request_drill(active=True, duration=duration)
+
+    async def async_stop_fire_drill(self) -> None:
+        """Request stop, including drills started outside Home Assistant."""
+        await self._async_request_drill(active=False)
+
     async def async_press(self) -> None:
         """Press the button."""
+        if getattr(self, "_native_local_only", False) or getattr(self._current_entity(), "local_mqtt_only", False):
+            await self._native_command("press")
+            return
 
         xsense = self.coordinator.xsense
         device = self._current_entity()

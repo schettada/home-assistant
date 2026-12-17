@@ -62,11 +62,13 @@
           "recording_cache_mode": "מצב הפעלה בלבד מעביר מדיית HLS דרך Home Assistant לפי דרישה בלי לשמור קליפים מלאים. מצב שמירה מחזיק עותקים מקומיים לפי המגבלות שלהלן."
         },
         "menu_options": {
+          "backup": "גיבוי",
           "recordings": "הקלטות",
           "local_mqtt": "MQTT מקומי (SBS50)",
           "local_mqtt_device": "חיבור המכשיר"
         }
       },
+      "backup": {"title":"X-Sense: גיבוי","description":"[גיבוי](/xsense-backup): ייצוא וייבוא הגדרות.","data":{"backup_panel_enabled":"הצגת לוח הגיבוי"}},
       "confirm_recording_media_storage_path": {
         "description": "תיקיית מטמון ההקלטה תשתנה מ-`{old_path}` ל-`{new_path}`. סרטונים ותמונות ממוזערות קיימים במטמון אינם מוזזים אוטומטית. העבר תחילה את התיקיות `hls`, `videos` ו-`thumbs` הקיימות אם ברצונך שהקלטות ישנות המאוחסנות במטמון יישארו זמינות."
       },
@@ -76,7 +78,7 @@
         "data": {
           "station": "תחנת בסיס",
           "change_broker": "שינוי הגדרות המתווך השמורות"
-        }
+        , "local_only": "שימוש ב־MQTT מקומי בלבד"}
       },
       "local_mqtt_path": {
         "title": "MQTT מקומי (SBS50)",
@@ -112,6 +114,7 @@
     },
     "error": {
       "local_mqtt_unavailable": "תחילה חברו את שילוב MQTT של Home Assistant למתווך.",
+      "local_mqtt_station_not_connected": "ההגדרות נשלחו; יש לבדוק את החיבור באפליקציית X-Sense.",
       "local_mqtt_invalid_host": "הזינו את כתובת ה־IPv4 של המתווך, לא שם מארח או כתובת URL.",
       "invalid_recording_media_path": "השתמש בתיקייה תחת /media.",
       "local_mqtt_failed": "הגדרת MQTT מקומי נכשלה."
@@ -119,6 +122,7 @@
     "abort": {
       "local_mqtt_existing": "הגדרות התחנה לא שונו. בהגדרות חיבור ההתקן בחרו MQTT מקומי בלבד עבור גלאים נתמכים.",
       "local_mqtt_unavailable": "תחילה חברו את שילוב MQTT של Home Assistant למתווך.",
+      "local_mqtt_station_not_connected": "ההגדרות נשלחו; יש לבדוק את החיבור באפליקציית X-Sense.",
       "no_options": "אין אפשרויות הניתנות להגדרה עבור חשבון X-Sense זה.",
       "local_mqtt_configured": "ההגדרות נשלחו; יש לבדוק את החיבור באפליקציית X-Sense."
     }
@@ -919,6 +923,20 @@
     }
   },
   "services": {
+    "start_fire_drill": {
+      "name": "התחלת תרגיל אש",
+      "description": "בקשת תרגיל עשן SBS50 דרך XS01-M. נדרש ענן וייתכן שיופעלו גלאים מחוברים נוספים.",
+      "fields": {
+        "duration": {
+          "name": "משך בשניות",
+          "description": "משך בשניות: 30, 60, 90, 120, 180, 300."
+        }
+      }
+    },
+    "stop_fire_drill": {
+      "name": "עצירת תרגיל אש",
+      "description": "עצירת תרגיל SBS50, לא השתקת אזעקת עשן אמיתית."
+    },
     "set_night_schedule": {
       "name": "\u05de\u05e6\u05d1 \u05dc\u05d9\u05dc\u05d4",
       "description": "\u05de\u05e6\u05d1 \u05dc\u05d9\u05dc\u05d4: \u05de\u05e6\u05d1 \u05d4\u05e4\u05e2\u05dc\u05d4; \u05e9\u05e2\u05ea \u05d4\u05ea\u05d7\u05dc\u05d4 (HH:MM \u05d0\u05d5 HHMM); \u05e9\u05e2\u05ea \u05e1\u05d9\u05d5\u05dd (HH:MM \u05d0\u05d5 HHMM); \u05d9\u05de\u05d9 \u05d4\u05e9\u05d1\u05d5\u05e2 (1 = \u05d9\u05d5\u05dd \u05e8\u05d0\u05e9\u05d5\u05df, 7 = \u05e9\u05d1\u05ea).",

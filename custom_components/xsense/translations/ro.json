@@ -62,11 +62,13 @@
           "recording_cache_mode": "Doar redare transmite conținutul HLS la cerere prin Home Assistant fără a păstra clipurile complete. Modul de păstrare menține copii locale conform limitelor de mai jos."
         },
         "menu_options": {
+          "backup": "Copie de siguranță",
           "recordings": "Înregistrări",
           "local_mqtt": "MQTT local (SBS50)",
           "local_mqtt_device": "Conexiunea dispozitivului"
         }
       },
+      "backup": {"title":"X-Sense: Copie de siguranță","description":"[Copie de siguranță](/xsense-backup): Exportă și importă setările.","data":{"backup_panel_enabled":"Afișează panoul de copii de siguranță"}},
       "confirm_recording_media_storage_path": {
         "description": "Dosarul cache de înregistrare se va schimba din `{old_path}` în `{new_path}`. Videoclipurile și miniaturile existente în cache nu sunt mutate automat. Mutați mai întâi dosarele existente `hls`, `videos` și `thumbs` dacă doriți ca înregistrările vechi din cache să rămână disponibile."
       },
@@ -76,7 +78,7 @@
         "data": {
           "station": "Stație de bază",
           "change_broker": "Schimbă setările salvate ale brokerului"
-        }
+        , "local_only": "Folosește doar MQTT local"}
       },
       "local_mqtt_path": {
         "title": "MQTT local (SBS50)",
@@ -112,6 +114,7 @@
     },
     "error": {
       "local_mqtt_unavailable": "Conectați mai întâi integrarea MQTT din Home Assistant la broker.",
+      "local_mqtt_station_not_connected": "Setări trimise; verificați conexiunea în aplicația X-Sense.",
       "local_mqtt_invalid_host": "Introduceți adresa IPv4 a brokerului, nu un nume de gazdă sau un URL.",
       "invalid_recording_media_path": "Utilizați un folder sub /media.",
       "local_mqtt_failed": "Nu s-a putut configura MQTT local."
@@ -119,6 +122,7 @@
     "abort": {
       "local_mqtt_existing": "Setările stației nu au fost schimbate. În conexiunea dispozitivului puteți alege doar MQTT local pentru detectoarele compatibile.",
       "local_mqtt_unavailable": "Conectați mai întâi integrarea MQTT din Home Assistant la broker.",
+      "local_mqtt_station_not_connected": "Setări trimise; verificați conexiunea în aplicația X-Sense.",
       "no_options": "Nu există opțiuni configurabile pentru acest cont X-Sense.",
       "local_mqtt_configured": "Setări trimise; verificați conexiunea în aplicația X-Sense."
     }
@@ -919,6 +923,20 @@
     }
   },
   "services": {
+    "start_fire_drill": {
+      "name": "Pornește exercițiul de incendiu",
+      "description": "Solicită un exercițiu de fum SBS50 prin XS01-M. Necesită cloud și poate activa alte detectoare conectate.",
+      "fields": {
+        "duration": {
+          "name": "Durata în secunde",
+          "description": "Durata în secunde: 30, 60, 90, 120, 180, 300."
+        }
+      }
+    },
+    "stop_fire_drill": {
+      "name": "Oprește exercițiul de incendiu",
+      "description": "Oprește exercițiul SBS50, nu o alarmă de fum reală."
+    },
     "set_night_schedule": {
       "name": "Mod de noapte",
       "description": "Mod de noapte: Stare de activare; Ora de \u00eenceput (HH:MM sau HHMM); Ora de sf\u00e2r\u0219it (HH:MM sau HHMM); Zilele s\u0103pt\u0103m\u00e2nii (1 = duminic\u0103, 7 = s\u00e2mb\u0103t\u0103).",

@@ -20,6 +20,7 @@ from .entity import (
     setup_dynamic_entities,
 )
 from .errors import xsense_error
+from .native_mqtt import NativeMQTTEntity
 from .python_xsense.async_xsense import is_camera_entity
 from .python_xsense.device import Device
 from .python_xsense.entity import Entity
@@ -455,14 +456,15 @@ async def async_setup_entry(
             )
         return devices
 
-    setup_dynamic_entities(entry, coordinator, async_add_entities, _entities)
+    setup_dynamic_entities(entry, coordinator, async_add_entities, _entities, include_local_only=True, native_domain="select")
 
 
-class XSenseSelectEntity(XSenseEntity, SelectEntity):
+class XSenseSelectEntity(NativeMQTTEntity, XSenseEntity, SelectEntity):
     """Select settings for X-Sense cameras."""
 
     _mqtt_child_state_only = True
     entity_description: XSenseSelectEntityDescription
+    _native_domain = "select"
 
     def __init__(
         self,
@@ -479,6 +481,8 @@ class XSenseSelectEntity(XSenseEntity, SelectEntity):
     @property
     def available(self) -> bool:
         """Return if this control can be used."""
+        if getattr(self, "_native_local_only", False):
+            return self._native_available()
         entity = self._current_entity()
         return (
             entity is not None
@@ -489,6 +493,8 @@ class XSenseSelectEntity(XSenseEntity, SelectEntity):
     @property
     def options(self) -> list[str]:
         """Return the API-provided valid options."""
+        if getattr(self, "_native_local_only", False):
+            return list(self._native_attribute("options", []))
         entity = self._current_entity()
         if entity is None:
             return []
@@ -505,6 +511,8 @@ class XSenseSelectEntity(XSenseEntity, SelectEntity):
     @property
     def current_option(self) -> str | None:
         """Return the selected option."""
+        if getattr(self, "_native_local_only", False):
+            return self._native_value()
         entity = self._current_entity()
         if entity is None:
             return None
@@ -531,6 +539,9 @@ class XSenseSelectEntity(XSenseEntity, SelectEntity):
 
     async def async_select_option(self, option: str) -> None:
         """Write the selected camera setting through the Android app endpoint."""
+        if getattr(self, "_native_local_only", False) or getattr(self._current_entity(), "local_mqtt_only", False):
+            await self._native_command("select_option", {"option": option})
+            return
         entity = self._current_entity()
         if entity is None or not self.entity_description.exists_fn(entity):
             raise xsense_error("entity_unavailable")

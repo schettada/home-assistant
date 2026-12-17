@@ -628,7 +628,7 @@
     disable this automation.
   triggers:
   - entity_id:
-    - binary_sensor.garage_smoke_detector_smoke
+    - binary_sensor.garage_smoke_detector_alarm_status
     - binary_sensor.network_rack_smoke_detector_smoke
     - binary_sensor.crashpad_smoke_detected
     - binary_sensor.crashpad_carbon_monoxide_detected
@@ -636,7 +636,8 @@
     - 'on'
     id: smoke
     trigger: state
-  - entity_id: sensor.garage_smoke_detector_carbon_monoxide
+  - entity_id:
+    - sensor.garage_smoke_detector_co_reading
     above: 0
     id: co
     trigger: numeric_state

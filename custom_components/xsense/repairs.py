@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import os
 import re
+import stat
+import tempfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -13,7 +16,7 @@ from .const import DOMAIN, LOGGER
 
 CAMERA_BLUEPRINT_VERSION = 10
 CAMERA_BLUEPRINT_REMOTE_URL = (
-    "https://raw.githubusercontent.com/Jarnsen/ha-xsense-component_test/main/"
+    "https://raw.githubusercontent.com/Wheemer/ha-xsense/main/"
     "blueprints/automation/xsense/camera_ai_notification.yaml"
 )
 CAMERA_BLUEPRINT_REMOTE_CHECK_INTERVAL = timedelta(hours=1)
@@ -190,13 +193,33 @@ def _update_stale_camera_blueprints(
     for path in _stale_camera_blueprint_paths(blueprint_dir, replacement_version):
         relative = _relative_blueprint_path(blueprint_dir, path)
         try:
-            path.write_text(replacement, encoding="utf-8")
+            _atomic_write_blueprint(path, replacement)
         except OSError as err:
             LOGGER.debug("Unable to update X-Sense blueprint %s: %s", path, err)
             result["failed"].append(relative)
             continue
         result["updated"].append(relative)
     return result
+
+
+def _atomic_write_blueprint(path: Path, replacement: str) -> None:
+    """Leave the imported blueprint intact unless its replacement is complete."""
+    temporary = None
+    try:
+        mode = stat.S_IMODE(path.stat().st_mode)
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=path.parent,
+            prefix=f".{path.name}.", suffix=".tmp", delete=False,
+        ) as output:
+            temporary = Path(output.name)
+            output.write(replacement)
+            output.flush()
+            os.fchmod(output.fileno(), mode)
+            os.fsync(output.fileno())
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 def _stale_camera_blueprint_files(blueprint_dir: Path) -> list[str]:
@@ -260,6 +283,12 @@ def _is_stale_camera_blueprint(
 ) -> bool:
     """Return whether an X-Sense camera blueprint has unsafe old templates."""
     version = _camera_blueprint_version(text)
+    if (version is None or version <= current_version) and re.search(
+        r"^\s*source_url:\s*https://github\.com/Jarnsen/ha-xsense-component_test/"
+        r"blob/main/blueprints/automation/xsense/camera_ai_notification\.yaml\s*$",
+        text, re.MULTILINE,
+    ):
+        return True
     if version is not None and version < current_version:
         return True
     if _is_current_camera_blueprint(text):

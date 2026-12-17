@@ -3,6 +3,12 @@ import math
 import typing
 from collections.abc import Callable
 
+# APK 7657 S1.f.isRfCompound; preserve independent smoke/CO channel codes.
+RF_COMBO_ALARM_MODELS = frozenset({
+    "XP0A-MR", "CB0T-3B", "LP/R-SCA(VL)-0G", "SC07-MR", "XP0H-MR",
+    "SC01-MN", "CB0Z-3S", "LP/N-SCA-0A", "SC01-MR", "XP0P-MR",
+})
+
 property_mapper = {
     "*": {"wifiRssi": "wifiRSSI"},
     "SDS0A": {
@@ -340,6 +346,8 @@ def map_values(device_type: str, data: dict):
     result = {}
     for key, value in data.items():
         mapped_key = aliases.get(key, key)
+        if device_type in RF_COMBO_ALARM_MODELS and mapped_key == "alarmStatus":
+            result["alarmStatusCode"] = value
         result[mapped_key] = (
             safe_int(value)
             if preserve_alarm_code and key == "alarmStatus"

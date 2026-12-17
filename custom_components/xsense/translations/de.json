@@ -1,5 +1,19 @@
 {
   "services": {
+    "start_fire_drill": {
+      "name": "Brandübung starten",
+      "description": "SBS50-Rauchalarmübung über XS01-M starten. Benötigt die Cloud und kann weitere verbundene Melder auslösen.",
+      "fields": {
+        "duration": {
+          "name": "Dauer in Sekunden",
+          "description": "Dauer in Sekunden: 30, 60, 90, 120, 180, 300."
+        }
+      }
+    },
+    "stop_fire_drill": {
+      "name": "Brandübung stoppen",
+      "description": "Die SBS50-Übung stoppen, nicht einen echten Rauchalarm stummschalten."
+    },
     "set_night_schedule": {
       "name": "Nachtmodus",
       "description": "Nachtmodus: Aktivierungszustand; Startzeit (HH:MM oder HHMM); Endzeit (HH:MM oder HHMM); Wochentage (1 = Sonntag, 7 = Samstag).",
@@ -382,18 +396,20 @@
           "recording_cache_mode": "Nur Wiedergabe leitet HLS-Medien bei Bedarf über Home Assistant weiter, ohne vollständige Clips zu speichern. Der Beibehalten-Modus speichert lokale Kopien mit den unten festgelegten Limits."
         },
         "menu_options": {
+          "backup": "Sicherung",
           "recordings": "Aufnahmen",
           "local_mqtt": "Lokales MQTT (SBS50)",
           "local_mqtt_device": "Geräteverbindung"
         }
       },
+      "backup": {"title":"X-Sense: Sicherung","description":"[Sicherung](/xsense-backup): Einstellungen exportieren und importieren.","data":{"backup_panel_enabled":"Sicherungspanel anzeigen"}},
       "confirm_recording_media_storage_path": {
         "description": "Der Aufnahme-Cache-Ordner ändert sich von `{old_path}` zu `{new_path}`. Vorhandene zwischengespeicherte Videos und Miniaturansichten werden nicht automatisch verschoben. Verschieben Sie zuerst die vorhandenen Ordner `hls`, `videos` und `thumbs`, wenn alte zwischengespeicherte Aufnahmen weiterhin verfügbar bleiben sollen."
       },
       "local_mqtt": {
         "title": "Lokales MQTT (SBS50)",
         "description": "Wählen Sie eine Basisstation. X-Sense verwendet die vorhandene MQTT-Verbindung von Home Assistant für lokale Meldungen.",
-        "data": {"station": "Basisstation", "change_broker": "Gespeicherte Broker-Einstellungen ändern"}
+        "data": {"station": "Basisstation", "change_broker": "Gespeicherte Broker-Einstellungen ändern", "local_only": "Nur lokales MQTT verwenden"}
       },
       "local_mqtt_path": {
         "title": "SBS50-MQTT-Einstellungen",
@@ -429,6 +445,7 @@
     },
     "error": {
       "local_mqtt_unavailable": "Verbinden Sie zuerst die MQTT-Integration von Home Assistant mit Ihrem Broker.",
+      "local_mqtt_station_not_connected": "Einstellungen gesendet; Verbindung in der X-Sense-App prüfen.",
       "local_mqtt_invalid_host": "Geben Sie die IPv4-Adresse des Brokers ein, keinen Hostnamen und keine URL.",
       "invalid_recording_media_path": "Verwenden Sie einen Ordner unter /media.",
       "local_mqtt_failed": "Lokales MQTT konnte nicht eingerichtet werden."
@@ -436,6 +453,7 @@
     "abort": {
       "local_mqtt_existing": "Die Einstellungen der Basisstation wurden nicht geändert. Unter Geräteverbindung können Sie unterstützte Melder auf lokales MQTT umstellen.",
       "local_mqtt_unavailable": "Verbinden Sie zuerst die MQTT-Integration von Home Assistant mit Ihrem Broker.",
+      "local_mqtt_station_not_connected": "Einstellungen gesendet; Verbindung in der X-Sense-App prüfen.",
       "no_options": "Für dieses X-Sense-Konto gibt es keine konfigurierbaren Optionen.",
       "local_mqtt_configured": "Einstellungen gesendet; Verbindung in der X-Sense-App prüfen."
     }

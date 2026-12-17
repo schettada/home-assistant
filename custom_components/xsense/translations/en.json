@@ -1,5 +1,19 @@
 {
   "services": {
+    "start_fire_drill": {
+      "name": "Start fire drill",
+      "description": "Request an SBS50 smoke drill through an XS01-M fire-drill button. Cloud access is required and other linked alarms may sound.",
+      "fields": {
+        "duration": {
+          "name": "Duration in seconds",
+          "description": "Choose 30, 60, 90, 120, 180 or 300 seconds."
+        }
+      }
+    },
+    "stop_fire_drill": {
+      "name": "Stop fire drill",
+      "description": "Request stop for the SBS50 drill, not silence for a real smoke alarm."
+    },
     "set_night_schedule": {
       "name": "Night mode",
       "description": "Night mode: Enabled state; Start time (HH:MM or HHMM); End time (HH:MM or HHMM); Weekdays (1 = Sunday, 7 = Saturday).",
@@ -382,18 +396,24 @@
           "recording_media_clips_order": "Choose whether newer or older clips appear first within each day."
         },
         "menu_options": {
+          "backup": "Backup",
           "recordings": "Recordings",
           "local_mqtt": "Set up SBS50 broker",
           "local_mqtt_device": "Device transport"
         }
+      },
+      "backup": {
+        "title": "X-Sense Backup",
+        "description": "[Open X-Sense Backup](/xsense-backup) to export or import your settings. The checkbox controls its sidebar entry.",
+        "data": {"backup_panel_enabled": "Show backup panel"}
       },
       "confirm_recording_media_storage_path": {
         "description": "The recording cache folder will change from `{old_path}` to `{new_path}`. Existing cached videos and thumbnails are not moved automatically. Move the existing `hls`, `videos` and `thumbs` folders first if you want old cached recordings to remain available."
       },
       "local_mqtt": {
         "title": "Local MQTT (SBS50)",
-        "description": "Select a base station. X-Sense uses Home Assistant's existing MQTT connection for local reports.",
-        "data": {"station": "Base station", "change_broker": "Change saved broker settings"}
+        "description": "Select a base station and its transport. Local MQTT only applies to supported detectors on that SBS50; other stations and cameras keep their cloud path.",
+        "data": {"station": "Base station", "local_only": "Use Local MQTT only for this SBS50", "change_broker": "Change saved broker settings"}
       },
       "local_mqtt_path": {
         "title": "SBS50 MQTT setup",
@@ -429,12 +449,14 @@
     },
     "error": {
       "local_mqtt_unavailable": "Connect Home Assistant's MQTT integration to your broker first.",
+      "local_mqtt_station_not_connected": "The SBS50 has not reported a connection to the broker yet. Its detectors are still using the cloud; try again after the station connects.",
       "local_mqtt_invalid_host": "Enter the broker's IPv4 address, not a hostname or URL.",
       "invalid_recording_media_path": "Use a folder under /media.",
       "local_mqtt_failed": "Unable to configure local MQTT. Check the broker settings and base station firmware support."
     },
     "abort": {
-      "local_mqtt_existing": "Station settings were left unchanged. Use Device transport to switch supported detectors to local MQTT only.",
+      "local_mqtt_existing": "This station's supported detectors are already using Local MQTT only.",
+      "local_mqtt_station_not_connected": "The SBS50 has not reported a broker connection. Its detectors remain on the cloud path.",
       "local_mqtt_unavailable": "Connect Home Assistant's MQTT integration to your broker first.",
       "no_options": "There are no configurable options for this X-Sense account.",
       "local_mqtt_configured": "Local MQTT configuration sent."

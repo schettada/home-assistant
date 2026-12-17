@@ -6,6 +6,7 @@ import asyncio
 import mimetypes
 import re
 import secrets
+from copy import deepcopy
 from datetime import UTC, datetime
 from pathlib import Path
 from time import monotonic
@@ -27,6 +28,7 @@ from .const import (
     RECORDING_PLAYBACK_SESSION_TTL_SECONDS,
 )
 from .recordings_gate import has_any_camera_entities
+from .recordings_io import async_recording_job, recording_config_snapshot
 from .recordings_media import (
     HLS_MIME_TYPE,
     XSenseRecordingsMediaSource,
@@ -51,6 +53,7 @@ from .recordings_media import (
     _recording_media_root_from_value,
     _recording_media_sync_enabled,
     _sort_descending,
+    _unlink_missing_ok,
     async_allow_recording_cache,
     async_clear_recording_caches,
     async_delete_camera_recording_cache,
@@ -101,181 +104,12 @@ async def _async_build_panel_data_from_index(
     source: XSenseRecordingsMediaSource,
     index: dict[str, Any],
 ) -> dict[str, Any]:
-    """Build cache-backed panel data without blocking the event loop."""
-    cameras: list[dict[str, Any]] = []
-    stats = _empty_stats(hass)
-    for camera in index.get("cameras", []):
-        entry_id = str(camera.get("entry_id") or "")
-        serial = str(camera.get("serial") or "")
-        if not entry_id or not serial:
-            continue
-        stats["total_cameras"] += 1
-        if camera.get("online"):
-            stats["online_cameras"] += 1
-
-        clips = []
-        dates: set[str] = set()
-        camera_stats = {
-            "entry_id": entry_id,
-            "serial": serial,
-            "name": str(camera.get("name") or serial),
-            "indexed_clips": 0,
-            "cached_videos": 0,
-            "cached_thumbnails": 0,
-            "ready_clips": 0,
-            "pending_clips": 0,
-            "video_bytes": 0,
-            "thumbnail_bytes": 0,
-        }
-        media_root = _recording_media_root(hass, entry_id)
-        stats["media_roots"].add(media_root.as_posix())
-        sync_enabled = _recording_media_sync_enabled(hass, entry_id)
-        retained_mode = _recording_cache_retained(hass, entry_id)
-        for clip in camera.get("clips", []):
-            if not isinstance(clip, dict):
-                continue
-            start = _clip_start_for_sort(clip)
-            end = _clip_end_for_panel(clip, start)
-            clip_date = str(clip.get("date") or "")
-            if not start or not end or not clip_date:
-                continue
-            stats["indexed_clips"] += 1
-            camera_stats["indexed_clips"] += 1
-            clip_path = _clip_cache_path(clip)
-            thumb_path = _clip_thumbnail_cache_path(clip)
-            mp4_cached = await source._async_mp4_ready(clip_path)
-            hls_cached = await source._async_hls_cache_playback_ready(clip)
-            if hls_cached and mp4_cached:
-                await source._async_cleanup_legacy_mp4_cache(clip)
-                mp4_cached = False
-            clip_cached = mp4_cached or hls_cached
-            thumb_cached = await source._async_path_ready(thumb_path)
-            cache_suppressed = await async_recording_cache_suppressed(hass, clip)
-            clip_video_bytes = 0
-            clip_thumbnail_bytes = 0
-            if clip_cached:
-                stats["cached_videos"] += 1
-                camera_stats["cached_videos"] += 1
-                if hls_cached:
-                    clip_video_bytes = await source._async_file_job(
-                        _directory_size,
-                        _hls_playlist_cache_path(clip).parent,
-                    )
-                elif mp4_cached:
-                    clip_video_bytes = await source._async_file_size(clip_path)
-                camera_stats["video_bytes"] += clip_video_bytes
-            if thumb_cached:
-                stats["cached_thumbnails"] += 1
-                camera_stats["cached_thumbnails"] += 1
-                clip_thumbnail_bytes = await source._async_file_size(thumb_path)
-                camera_stats["thumbnail_bytes"] += clip_thumbnail_bytes
-            playable = _clip_media_playable(clip)
-            ready = playable and (clip_cached or not retained_mode)
-            if ready:
-                stats["ready_clips"] += 1
-                camera_stats["ready_clips"] += 1
-            elif playable:
-                camera_stats["pending_clips"] += 1
-            if not playable:
-                continue
-            if sync_enabled and not clip_cached and not cache_suppressed:
-                continue
-
-            dates.add(clip_date)
-            stats["visible_clips"] += 1
-            _update_latest_clip(
-                stats,
-                entry_id,
-                serial,
-                str(camera.get("name") or serial),
-                start,
-                end,
-            )
-            clips.append(
-                {
-                    "entry_id": entry_id,
-                    "serial": serial,
-                    "date": clip_date,
-                    "start": start,
-                    "end": end,
-                    "duration": max(0, end - start),
-                    "title": str(clip.get("title") or _clip_title(start, end)),
-                    "cached": clip_cached,
-                    "retained": retained_mode,
-                    "thumbnail_cached": thumb_cached,
-                    "manual_cache_deleted": cache_suppressed,
-                    "cache_bytes": clip_video_bytes + clip_thumbnail_bytes,
-                    "playable": playable,
-                    "sync_enabled": sync_enabled,
-                    **_hls_playback_fields_for_clip(clip),
-                    "playback_url": _playback_api_url(entry_id, serial, start, end)
-                    if hls_cached
-                    else _local_media_url(clip_path)
-                    if mp4_cached
-                    else _playback_api_url(entry_id, serial, start, end),
-                    "thumbnail_url": _panel_thumbnail_url(
-                        clip,
-                        thumb_path,
-                        thumb_cached,
-                        entry_id,
-                        serial,
-                        start,
-                        end,
-                    ),
-                }
-            )
-        stats["pending_clips"] += camera_stats["pending_clips"]
-        stats["video_bytes"] += camera_stats["video_bytes"]
-        stats["thumbnail_bytes"] += camera_stats["thumbnail_bytes"]
-        stats["camera_stats"].append(camera_stats)
-        clips.sort(
-            key=lambda item: int(item["start"]),
-            reverse=_sort_descending(
-                hass,
-                entry_id,
-                CONF_RECORDING_MEDIA_CLIPS_ORDER,
-                DEFAULT_RECORDING_MEDIA_CLIPS_ORDER,
-            ),
-        )
-        cameras.append(
-            {
-                "entry_id": entry_id,
-                "serial": serial,
-                "name": str(camera.get("name") or serial),
-                "online": bool(camera.get("online")),
-                "days_descending": _sort_descending(
-                    hass, entry_id, CONF_RECORDING_MEDIA_DAYS_ORDER,
-                    DEFAULT_RECORDING_MEDIA_DAYS_ORDER,
-                ),
-                "dates": sorted(
-                    dates,
-                    reverse=_sort_descending(
-                        hass,
-                        entry_id,
-                        CONF_RECORDING_MEDIA_DAYS_ORDER,
-                        DEFAULT_RECORDING_MEDIA_DAYS_ORDER,
-                    ),
-                ),
-                "clips": clips,
-            }
-        )
-    stats["total_bytes"] = stats["video_bytes"] + stats["thumbnail_bytes"]
-    stats["media_roots"] = sorted(stats["media_roots"])
-    stats["cache_only"] = any(
-        _recording_media_sync_enabled(hass, str(camera.get("entry_id") or ""))
-        for camera in index.get("cameras", [])
-        if isinstance(camera, dict)
-    )
-    return {
-        "title": "X-Sense Recordings",
-        "generated_at": index.get("generated_at"),
-        "warning": index.get("warning"),
-        "stats": stats,
-        "cameras": cameras,
-    }
+    """Build one stable panel snapshot in a single filesystem worker."""
+    settings = recording_config_snapshot(hass, index)
+    return await source._async_file_job(build_panel_data, settings, deepcopy(index), True)
 
 
-def build_panel_data(hass: HomeAssistant, index: dict[str, Any]) -> dict[str, Any]:
+def build_panel_data(hass: HomeAssistant, index: dict[str, Any], cleanup_legacy: bool = False) -> dict[str, Any]:
     """Build cache-backed panel data from the recording index."""
     cameras: list[dict[str, Any]] = []
     stats = _empty_stats(hass)
@@ -320,6 +154,9 @@ def build_panel_data(hass: HomeAssistant, index: dict[str, Any]) -> dict[str, An
             thumb_path = _clip_thumbnail_cache_path(clip)
             mp4_cached = _mp4_ready(clip_path)
             hls_cached = _hls_cache_playback_ready(clip)
+            if cleanup_legacy and hls_cached and mp4_cached:
+                _unlink_missing_ok(clip_path)
+                mp4_cached = False
             clip_cached = mp4_cached or hls_cached
             thumb_cached = _path_ready(thumb_path)
             cache_suppressed = _recording_cache_suppressed(clip)
@@ -649,8 +486,9 @@ class XSenseRecordingsPanelPlaybackView(http.HomeAssistantView):
         """Revalidate and publish retained HLS while the maintenance lock is held."""
         if await source._async_hls_ready(clip):
             await async_touch_recording_cache(self.hass, clip)
-            playlist_path = _hls_playlist_cache_path(clip)
-            token = _create_hls_segment_token(self.hass, playlist_path.parent, entry_id)
+            playlist_path = await source._async_file_job(_hls_playlist_cache_path, clip)
+            root = await source._async_file_job(Path.resolve, playlist_path.parent)
+            token = _create_hls_segment_token(self.hass, root, entry_id)
             try:
                 playlist = await source._async_file_job(
                     _hls_playlist_for_response,
@@ -737,12 +575,11 @@ class XSenseRecordingsHlsSegmentView(http.HomeAssistantView):
         root = _hls_segment_root(self.hass, token)
         if root is None:
             raise web.HTTPNotFound(reason="X-Sense HLS recording token expired")
-        path = (root / filename).resolve()
+        source = XSenseRecordingsMediaSource(self.hass)
         try:
-            path.relative_to(root.resolve())
+            path = await source._async_file_job(_resolve_hls_segment_path, root, filename)
         except ValueError as exc:
             raise web.HTTPNotFound(reason="Invalid X-Sense HLS segment") from exc
-        source = XSenseRecordingsMediaSource(self.hass)
         if not await source._async_path_ready(path):
             LOGGER.debug(
                 "X-Sense recordings HLS cache is incomplete: %s",
@@ -1034,10 +871,18 @@ def _revoke_token_if_disconnected(hass: HomeAssistant, request: web.Request, tok
         raise web.HTTPGone(reason="Recording viewer disconnected")
 
 
+def _resolve_hls_segment_path(root: Path, filename: str) -> Path:
+    """Resolve symlinks and enforce containment in a filesystem worker."""
+    resolved_root = root.resolve()
+    path = (resolved_root / filename).resolve()
+    path.relative_to(resolved_root)
+    return path
+
+
 def _create_hls_segment_token(
     hass: HomeAssistant, root: Path, entry_id: str | None = None
 ) -> str:
-    """Create a short-lived token for cached HLS segment playback."""
+    """Create a short-lived token using a root resolved by the filesystem worker."""
     tokens = hass.data.setdefault(DOMAIN, {}).setdefault("_recording_hls_tokens", {})
     now = monotonic()
     for token, data in list(tokens.items()):
@@ -1045,7 +890,7 @@ def _create_hls_segment_token(
             tokens.pop(token, None)
     token = secrets.token_urlsafe(24)
     tokens[token] = {
-        "root": root.resolve(),
+        "root": root,
         "entry_id": entry_id,
         "cache_key": root.name,
         "expires": now + HLS_SEGMENT_TOKEN_TTL,
@@ -1220,19 +1065,9 @@ async def _async_rewrite_hls_proxy_playlist(
                     "url": reference_url,
                 }
             )
-        executor = getattr(hass, "async_add_executor_job", None)
-        if callable(executor):
-            prepared_payload, profile = await executor(
-                _prepare_hls_proxy_leading_segment,
-                first_payload,
-                reference_payload,
-            )
-        else:
-            prepared_payload, profile = await asyncio.to_thread(
-                _prepare_hls_proxy_leading_segment,
-                first_payload,
-                reference_payload,
-            )
+        prepared_payload, profile = await async_recording_job(
+            hass, _prepare_hls_proxy_leading_segment, first_payload, reference_payload,
+        )
         first_resource["payload"] = prepared_payload
         if profile.get("playback_mode") != "normal":
             rewritten.insert(first_line + 1, "#EXT-X-DISCONTINUITY")

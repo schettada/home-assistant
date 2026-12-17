@@ -62,11 +62,13 @@
           "recording_cache_mode": "僅播放模式會依需求透過 Home Assistant 代理 HLS 媒體，不保留完整片段。保留模式會依下方限制保存本機副本。"
         },
         "menu_options": {
+          "backup": "備份",
           "recordings": "錄影",
           "local_mqtt": "本機MQTT (SBS50)",
           "local_mqtt_device": "裝置連線方式"
         }
       },
+      "backup": {"title":"X-Sense: 備份","description":"[備份](/xsense-backup): 匯出和匯入設定。","data":{"backup_panel_enabled":"顯示備份面板"}},
       "confirm_recording_media_storage_path": {
         "description": "錄製快取資料夾將從 `{old_path}` 變更為 `{new_path}`。現有的快取影片和縮圖不會自動移動。如果您希望舊的快取錄製內容仍然可用，請先移動現有的 `hls`, `videos` 和 `thumbs` 資料夾。"
       },
@@ -76,7 +78,7 @@
         "data": {
           "station": "基地台",
           "change_broker": "變更已儲存的代理伺服器設定"
-        }
+        , "local_only": "僅使用本機 MQTT"}
       },
       "local_mqtt_path": {
         "title": "本機MQTT (SBS50)",
@@ -112,6 +114,7 @@
     },
     "error": {
       "local_mqtt_unavailable": "請先將 Home Assistant 的 MQTT 整合連線至代理伺服器。",
+      "local_mqtt_station_not_connected": "設定已傳送；請在X-Sense應用程式中檢查連線。",
       "local_mqtt_invalid_host": "請輸入代理伺服器的 IPv4 位址，而非主機名稱或 URL。",
       "invalid_recording_media_path": "請使用 /media 下的資料夾。",
       "local_mqtt_failed": "無法設定本機MQTT。"
@@ -119,6 +122,7 @@
     "abort": {
       "local_mqtt_existing": "基地台設定未變更。可在裝置連線設定中讓支援的偵測器僅使用本機 MQTT。",
       "local_mqtt_unavailable": "請先將 Home Assistant 的 MQTT 整合連線至代理伺服器。",
+      "local_mqtt_station_not_connected": "設定已傳送；請在X-Sense應用程式中檢查連線。",
       "no_options": "此 X-Sense 帳戶沒有可設定選項。",
       "local_mqtt_configured": "設定已傳送；請在X-Sense應用程式中檢查連線。"
     }
@@ -919,6 +923,20 @@
     }
   },
   "services": {
+    "start_fire_drill": {
+      "name": "開始火災演習",
+      "description": "透過 XS01-M 請求 SBS50 煙霧演習。需要雲端連線，也可能使其他關聯偵測器鳴響。",
+      "fields": {
+        "duration": {
+          "name": "持續時間（秒）",
+          "description": "持續時間（秒）: 30, 60, 90, 120, 180, 300."
+        }
+      }
+    },
+    "stop_fire_drill": {
+      "name": "停止火災演習",
+      "description": "停止 SBS50 演習，而不是消除真實的煙霧警報。"
+    },
     "set_night_schedule": {
       "name": "\u591c\u9593\u6a21\u5f0f",
       "description": "\u591c\u9593\u6a21\u5f0f: \u555f\u7528\u72c0\u614b; \u958b\u59cb\u6642\u9593\uff08HH:MM \u6216 HHMM\uff09; \u7d50\u675f\u6642\u9593\uff08HH:MM \u6216 HHMM\uff09; \u661f\u671f\uff081 = \u661f\u671f\u65e5\uff0c7 = \u661f\u671f\u516d\uff09.",

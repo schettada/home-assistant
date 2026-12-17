@@ -62,11 +62,13 @@
           "recording_cache_mode": "Tik atkūrimo režimas pagal poreikį perduoda HLS mediją per Home Assistant neišsaugant visų klipų. Saugojimo režimas laiko vietines kopijas pagal toliau pateiktas ribas."
         },
         "menu_options": {
+          "backup": "Atsarginė kopija",
           "recordings": "Įrašai",
           "local_mqtt": "Vietinis MQTT (SBS50)",
           "local_mqtt_device": "Įrenginio ryšys"
         }
       },
+      "backup": {"title":"X-Sense: Atsarginė kopija","description":"[Atsarginė kopija](/xsense-backup): Eksportuoti ir importuoti nustatymus.","data":{"backup_panel_enabled":"Rodyti atsarginių kopijų skydelį"}},
       "confirm_recording_media_storage_path": {
         "description": "Įrašymo talpyklos aplankas pasikeis iš `{old_path}` į `{new_path}`. Esami talpykloje esantys vaizdo įrašai ir miniatiūros neperkeliami automatiškai. Pirmiausia perkelkite esamus aplankus `hls`, `videos` ir `thumbs`, jei norite, kad seni talpykloje esantys įrašai liktų pasiekiami."
       },
@@ -76,7 +78,7 @@
         "data": {
           "station": "Bazinė stotis",
           "change_broker": "Keisti įrašytus brokerio nustatymus"
-        }
+        , "local_only": "Naudoti tik vietinį MQTT"}
       },
       "local_mqtt_path": {
         "title": "Vietinis MQTT (SBS50)",
@@ -112,6 +114,7 @@
     },
     "error": {
       "local_mqtt_unavailable": "Pirmiausia prijunkite Home Assistant MQTT integraciją prie brokerio.",
+      "local_mqtt_station_not_connected": "Nustatymai išsiųsti; patikrinkite ryšį X-Sense programėlėje.",
       "local_mqtt_invalid_host": "Įveskite brokerio IPv4 adresą, ne kompiuterio vardą ar URL.",
       "invalid_recording_media_path": "Naudokite aplanką, esantį /media.",
       "local_mqtt_failed": "Nepavyko nustatyti vietinio MQTT."
@@ -119,6 +122,7 @@
     "abort": {
       "local_mqtt_existing": "Stoties nustatymai nepakeisti. Įrenginio ryšio nustatymuose galite pasirinkti tik vietinį MQTT palaikomiems detektoriams.",
       "local_mqtt_unavailable": "Pirmiausia prijunkite Home Assistant MQTT integraciją prie brokerio.",
+      "local_mqtt_station_not_connected": "Nustatymai išsiųsti; patikrinkite ryšį X-Sense programėlėje.",
       "no_options": "Nėra konfigūruojamų šios X-Sense paskyros parinkčių.",
       "local_mqtt_configured": "Nustatymai išsiųsti; patikrinkite ryšį X-Sense programėlėje."
     }
@@ -919,6 +923,20 @@
     }
   },
   "services": {
+    "start_fire_drill": {
+      "name": "Pradėti gaisro pratybas",
+      "description": "Prašyti SBS50 dūmų pratybų per XS01-M. Reikia debesies; gali suveikti kiti prijungti detektoriai.",
+      "fields": {
+        "duration": {
+          "name": "Trukmė sekundėmis",
+          "description": "Trukmė sekundėmis: 30, 60, 90, 120, 180, 300."
+        }
+      }
+    },
+    "stop_fire_drill": {
+      "name": "Sustabdyti gaisro pratybas",
+      "description": "Sustabdyti SBS50 pratybas, o ne nutildyti tikrą dūmų aliarmą."
+    },
     "set_night_schedule": {
       "name": "Naktinis re\u017eimas",
       "description": "Naktinis re\u017eimas: \u012ejungimo b\u016bsena; Prad\u017eios laikas (HH:MM arba HHMM); Pabaigos laikas (HH:MM arba HHMM); Savait\u0117s dienos (1 = sekmadienis, 7 = \u0161e\u0161tadienis).",

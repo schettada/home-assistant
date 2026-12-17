@@ -44,7 +44,13 @@ from .const import (
     RECORDING_MEDIA_ORDER_OPTIONS,
     RECORDING_NOTIFICATION_QUALITY_OPTIONS,
 )
-from .local_transport import CONF_LOCAL_MQTT_ONLY, local_device_key, local_device_record
+from .local_transport import (
+    CONF_LOCAL_MQTT_ONLY,
+    CONF_LOCAL_MQTT_STATIONS,
+    local_device_key,
+    local_device_record,
+    local_station_serials,
+)
 from .python_xsense import AsyncXSense
 from .python_xsense.async_xsense import is_camera_entity
 from .python_xsense.exceptions import APIFailure, AuthFailed, XSenseError
@@ -553,8 +559,8 @@ class XSenseOptionsFlow(config_entries.OptionsFlow):
         self._entry_id = getattr(config_entry, "entry_id", "")
         self._pending_options: dict[str, Any] | None = None
         self._confirmation_old_path: str | None = None
-        self._local_mqtt_selected: str | None = None
         self._local_mqtt_station: tuple[str, str] | None = None
+        self._local_mqtt_link_confirmed = False
 
     def _current_options(self) -> dict[str, Any]:
         entries = getattr(getattr(self, "hass", None), "config_entries", None)
@@ -591,11 +597,9 @@ class XSenseOptionsFlow(config_entries.OptionsFlow):
     ) -> FlowResult:
         """Manage X-Sense options."""
         if user_input is None:
-            choices = []
+            choices = ["backup"]
             if self._local_mqtt_stations():
                 choices.append("local_mqtt")
-            if self._local_mqtt_devices():
-                choices.append("local_mqtt_device")
         else:
             choices = []
         if choices:
@@ -604,57 +608,42 @@ class XSenseOptionsFlow(config_entries.OptionsFlow):
             return self.async_show_menu(step_id="init", menu_options=choices)
         return await self.async_step_recordings(user_input)
 
+    async def async_step_backup(self, user_input=None):
+        """Show the permanent backup panel without changing device transport."""
+        if user_input is not None:
+            options = self._current_options()
+            options["backup_panel_enabled"] = user_input["backup_panel_enabled"]
+            return self.async_create_entry(title="", data=options)
+        return self.async_show_form(
+            step_id="backup",
+            data_schema=vol.Schema({vol.Required(
+                "backup_panel_enabled", default=self._current_options().get("backup_panel_enabled", False)
+            ): bool}),
+        )
+
     def _local_mqtt_devices(self):
+        from .native_mqtt import mark_device
         coordinator = getattr(self.hass, "data", {}).get(DOMAIN, {}).get(self._entry_id)
         data = getattr(coordinator, "data", None) or {}
         return {
-            key: device for device in data.get("devices", {}).values()
+            key: device for device in (mark_device(self.hass, item) for item in data.get("devices", {}).values())
             if (key := local_device_key(device)) is not None
         }
-
-    async def async_step_local_mqtt_device(self, user_input=None):
-        devices = self._local_mqtt_devices()
-        if not devices:
-            return self.async_abort(reason="no_options")
-        if user_input is not None and user_input.get("device") in devices:
-            self._local_mqtt_selected = user_input["device"]
-            return await self.async_step_local_mqtt_transport()
-        return self.async_show_form(
-            step_id="local_mqtt_device",
-            data_schema=vol.Schema({vol.Required("device"): vol.In({
-                key: f"{device.station.name or 'SBS50'}: {device.name or device.type}"
-                for key, device in devices.items()
-            })}),
-        )
-
-    async def async_step_local_mqtt_transport(self, user_input=None):
-        key = self._local_mqtt_selected
-        device = self._local_mqtt_devices().get(key)
-        if device is None:
-            return await self.async_step_local_mqtt_device()
-        options = self._current_options()
-        stored = options.get(CONF_LOCAL_MQTT_ONLY)
-        selected = dict(stored) if isinstance(stored, dict) else {}
-        if user_input is not None:
-            if user_input["local_only"]:
-                selected[key] = local_device_record(device)
-            else:
-                selected.pop(key, None)
-            options[CONF_LOCAL_MQTT_ONLY] = selected
-            return self.async_create_entry(title="", data=options)
-        return self.async_show_form(
-            step_id="local_mqtt_transport",
-            data_schema=vol.Schema({vol.Required("local_only", default=key in selected): bool}),
-        )
 
     def _local_mqtt_stations(self):
         coordinator = getattr(self, "hass", None)
         coordinator = getattr(coordinator, "data", {}).get(DOMAIN, {}).get(self._entry_id)
         data = getattr(coordinator, "data", None) or {}
-        return {
+        stations = {
             str(key): station for key, station in data.get("stations", {}).items()
             if getattr(station, "type", None) == "SBS50"
         }
+        for device in getattr(coordinator, "_local_only_devices", {}).values():
+            if local_device_key(device) is not None:
+                station = device.station
+                if not any(current.sn == station.sn for current in stations.values()):
+                    stations[str(station.entity_id)] = station
+        return stations
 
     async def async_step_local_mqtt(self, user_input=None):
         """Select a station and read its saved MQTT setting through X-Sense."""
@@ -666,10 +655,17 @@ class XSenseOptionsFlow(config_entries.OptionsFlow):
             station = stations.get(user_input["station"])
             if station is None:
                 errors["station"] = "local_mqtt_failed"
+            elif not user_input.get("local_only", True):
+                return self._finish_local_mqtt_station(
+                    station, local_only=False, unchanged_reason="local_mqtt_existing"
+                )
             elif not _local_mqtt_connected(self.hass):
                 errors["base"] = "local_mqtt_unavailable"
             else:
                 self._local_mqtt_station = (user_input["station"], station.sn)
+                self._local_mqtt_link_confirmed = False
+                if user_input.get("change_broker"):
+                    return await self.async_step_local_mqtt_broker()
                 coordinator = self.hass.data.get(DOMAIN, {}).get(self._entry_id)
                 try:
                     configuration = (
@@ -681,7 +677,7 @@ class XSenseOptionsFlow(config_entries.OptionsFlow):
                 if self._selected_local_mqtt_station() is None:
                     return await self.async_step_local_mqtt()
                 enabled, station_endpoint = configuration or (None, None)
-                if enabled is False or user_input.get("change_broker"):
+                if enabled is False:
                     return await self.async_step_local_mqtt_broker()
                 if enabled is True and station_endpoint is not None:
                     broker = _local_mqtt_broker_suggestions(self.hass)
@@ -689,10 +685,7 @@ class XSenseOptionsFlow(config_entries.OptionsFlow):
                         if station_endpoint == (broker["host"], broker["port"]):
                             return await self.async_step_local_mqtt_existing()
                         return await self.async_step_local_mqtt_broker()
-                return self.async_show_menu(
-                    step_id="local_mqtt_path",
-                    menu_options=["local_mqtt_existing", "local_mqtt_broker"],
-                )
+                return await self.async_step_local_mqtt_path()
         return self.async_show_form(
             step_id="local_mqtt", errors=errors,
             data_schema=vol.Schema({
@@ -700,6 +693,7 @@ class XSenseOptionsFlow(config_entries.OptionsFlow):
                     key: getattr(station, "name", None) or key
                     for key, station in stations.items()
                 }),
+                vol.Required("local_only", default=True): bool,
                 vol.Optional("change_broker", default=False): bool,
             }),
         )
@@ -712,13 +706,58 @@ class XSenseOptionsFlow(config_entries.OptionsFlow):
                 return station
         return None
 
-    async def async_step_local_mqtt_existing(self, user_input=None):
-        """Leave the station's existing MQTT configuration untouched."""
+    async def async_step_local_mqtt_path(self, user_input=None):
+        """Ask before reusing a broker whose endpoint cannot be verified."""
         if self._selected_local_mqtt_station() is None:
             return await self.async_step_local_mqtt()
         if not _local_mqtt_connected(self.hass):
             return self.async_abort(reason="local_mqtt_unavailable")
-        return self.async_abort(reason="local_mqtt_existing")
+        return self.async_show_menu(
+            step_id="local_mqtt_path",
+            menu_options=["local_mqtt_existing", "local_mqtt_broker"],
+        )
+
+    async def async_step_local_mqtt_existing(self, user_input=None):
+        """Use the station's existing broker and switch its supported detectors."""
+        station = self._selected_local_mqtt_station()
+        if station is None:
+            return await self.async_step_local_mqtt()
+        if not _local_mqtt_connected(self.hass):
+            return self.async_abort(reason="local_mqtt_unavailable")
+        coordinator = self.hass.data.get(DOMAIN, {}).get(self._entry_id)
+        try:
+            connected = await coordinator.async_local_mqtt_connected(station) if coordinator is not None else False
+        except (XSenseError, HomeAssistantError, ValueError, OSError, aiohttp.ClientError, TimeoutError):
+            connected = False
+        if self._selected_local_mqtt_station() is not station:
+            return await self.async_step_local_mqtt()
+        if not connected:
+            return self.async_abort(reason="local_mqtt_station_not_connected")
+        return self._finish_local_mqtt_station(station, unchanged_reason="local_mqtt_existing")
+
+    def _finish_local_mqtt_station(self, station, *, local_only=True, unchanged_reason):
+        """Persist local transport for eligible children of this exact station."""
+        options = self._current_options()
+        stored = options.get(CONF_LOCAL_MQTT_ONLY)
+        selected = dict(stored) if isinstance(stored, dict) else {}
+        station_prefix = f"{station.sn.casefold()}:"
+        stations = local_station_serials(options)
+        if local_only:
+            stations.add(station.sn.casefold())
+            for key, device in self._local_mqtt_devices().items():
+                if key.startswith(station_prefix):
+                    selected[key] = local_device_record(device)
+        else:
+            stations.discard(station.sn.casefold())
+            selected = {key: value for key, value in selected.items() if not key.startswith(station_prefix)}
+        if (
+            selected == (stored if isinstance(stored, dict) else {})
+            and stations == local_station_serials(options)
+        ):
+            return self.async_abort(reason=unchanged_reason)
+        options[CONF_LOCAL_MQTT_ONLY] = selected
+        options[CONF_LOCAL_MQTT_STATIONS] = sorted(stations)
+        return self.async_create_entry(title="", data=options)
 
     async def async_step_local_mqtt_broker(self, user_input=None):
         """Collect station credentials only when provisioning is chosen."""
@@ -742,6 +781,7 @@ class XSenseOptionsFlow(config_entries.OptionsFlow):
                         station, enabled=True, host=host, port=user_input["port"],
                         username=user_input["username"], password=user_input["password"],
                     )
+                    self._local_mqtt_link_confirmed = True
                 except (XSenseError, HomeAssistantError, ValueError, OSError, aiohttp.ClientError) as err:
                     _LOGGER.debug("SBS50 broker provisioning did not complete: %s", type(err).__name__)
                     errors["base"] = "local_mqtt_failed"
@@ -767,8 +807,26 @@ class XSenseOptionsFlow(config_entries.OptionsFlow):
         )
 
     async def async_step_local_mqtt_done(self, user_input=None):
-        """Finish without persisting broker credentials or reloading entries."""
-        return self.async_abort(reason="local_mqtt_configured")
+        """Finish provisioning and apply the station's local transport choice."""
+        station = self._selected_local_mqtt_station()
+        if station is None:
+            return await self.async_step_local_mqtt()
+        connected = self._local_mqtt_link_confirmed
+        if not connected:
+            coordinator = self.hass.data.get(DOMAIN, {}).get(self._entry_id)
+            try:
+                connected = await coordinator.async_local_mqtt_connected(station) if coordinator is not None else False
+            except (XSenseError, HomeAssistantError, ValueError, OSError, aiohttp.ClientError, TimeoutError):
+                connected = False
+        if self._selected_local_mqtt_station() is not station:
+            return await self.async_step_local_mqtt()
+        if not connected:
+            return self.async_show_form(
+                step_id="local_mqtt_done",
+                data_schema=vol.Schema({}),
+                errors={"base": "local_mqtt_station_not_connected"},
+            )
+        return self._finish_local_mqtt_station(station, unchanged_reason="local_mqtt_configured")
 
     async def async_step_recordings(
         self, user_input: dict[str, Any] | None = None

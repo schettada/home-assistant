@@ -62,11 +62,13 @@
           "recording_cache_mode": "Endast uppspelning vidarebefordrar HLS-media genom Home Assistant vid behov utan att lagra hela klipp. Lagringsläget behåller lokala kopior enligt gränserna nedan."
         },
         "menu_options": {
+          "backup": "Säkerhetskopia",
           "recordings": "Inspelningar",
           "local_mqtt": "Lokal MQTT (SBS50)",
           "local_mqtt_device": "Enhetsanslutning"
         }
       },
+      "backup": {"title":"X-Sense: Säkerhetskopia","description":"[Säkerhetskopia](/xsense-backup): Exportera och importera inställningar.","data":{"backup_panel_enabled":"Visa säkerhetskopieringspanel"}},
       "confirm_recording_media_storage_path": {
         "description": "Inspelningscachemappen ändras från `{old_path}` till `{new_path}`. Befintliga cachade videor och miniatyrer flyttas inte automatiskt. Flytta de befintliga mapparna `hls`, `videos` och `thumbs` först om du vill att gamla cachade inspelningar ska förbli tillgängliga."
       },
@@ -76,7 +78,7 @@
         "data": {
           "station": "Basstation",
           "change_broker": "Ändra sparade mäklarinställningar"
-        }
+        , "local_only": "Använd endast lokal MQTT"}
       },
       "local_mqtt_path": {
         "title": "Lokal MQTT (SBS50)",
@@ -112,6 +114,7 @@
     },
     "error": {
       "local_mqtt_unavailable": "Anslut först Home Assistants MQTT-integration till mäklaren.",
+      "local_mqtt_station_not_connected": "Inställningar skickade; kontrollera anslutningen i X-Sense-appen.",
       "local_mqtt_invalid_host": "Ange mäklarens IPv4-adress, inte ett värdnamn eller en URL.",
       "invalid_recording_media_path": "Använd en mapp under /media.",
       "local_mqtt_failed": "Kunde inte konfigurera lokal MQTT."
@@ -119,6 +122,7 @@
     "abort": {
       "local_mqtt_existing": "Stationens inställningar ändrades inte. Välj enhetsanslutning för att aktivera endast lokal MQTT för detektorer som stöds.",
       "local_mqtt_unavailable": "Anslut först Home Assistants MQTT-integration till mäklaren.",
+      "local_mqtt_station_not_connected": "Inställningar skickade; kontrollera anslutningen i X-Sense-appen.",
       "no_options": "Det finns inga konfigurerbara alternativ för detta X-Sense-konto.",
       "local_mqtt_configured": "Inställningar skickade; kontrollera anslutningen i X-Sense-appen."
     }
@@ -919,6 +923,20 @@
     }
   },
   "services": {
+    "start_fire_drill": {
+      "name": "Starta brandövning",
+      "description": "Begär en SBS50-rökövning via XS01-M. Kräver molnet och kan aktivera andra anslutna detektorer.",
+      "fields": {
+        "duration": {
+          "name": "Varaktighet i sekunder",
+          "description": "Varaktighet i sekunder: 30, 60, 90, 120, 180, 300."
+        }
+      }
+    },
+    "stop_fire_drill": {
+      "name": "Stoppa brandövning",
+      "description": "Stoppa SBS50-övningen, inte ett verkligt röklarm."
+    },
     "set_night_schedule": {
       "name": "Nattl\u00e4ge",
       "description": "Nattl\u00e4ge: Aktiveringsstatus; Starttid (HH:MM eller HHMM); Sluttid (HH:MM eller HHMM); Veckodagar (1 = s\u00f6ndag, 7 = l\u00f6rdag).",

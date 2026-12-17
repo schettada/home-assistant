@@ -62,11 +62,13 @@
           "recording_cache_mode": "Chế độ chỉ phát lại chuyển tiếp nội dung HLS qua Home Assistant theo yêu cầu mà không lưu toàn bộ clip. Chế độ lưu giữ giữ bản sao cục bộ theo các giới hạn bên dưới."
         },
         "menu_options": {
+          "backup": "Bản sao lưu",
           "recordings": "Bản ghi",
           "local_mqtt": "MQTT cục bộ (SBS50)",
           "local_mqtt_device": "Kết nối thiết bị"
         }
       },
+      "backup": {"title":"X-Sense: Bản sao lưu","description":"[Bản sao lưu](/xsense-backup): Xuất và nhập cài đặt.","data":{"backup_panel_enabled":"Hiện bảng sao lưu"}},
       "confirm_recording_media_storage_path": {
         "description": "Thư mục bộ đệm ghi âm sẽ thay đổi từ `{old_path}` thành `{new_path}`. Các video và hình thu nhỏ hiện có trong bộ nhớ đệm không được di chuyển tự động. Trước tiên, hãy di chuyển các thư mục `hls`, `videos` và `thumbs` hiện có nếu bạn muốn các bản ghi cũ được lưu trong bộ nhớ đệm vẫn khả dụng."
       },
@@ -76,7 +78,7 @@
         "data": {
           "station": "Trạm gốc",
           "change_broker": "Đổi cài đặt broker đã lưu"
-        }
+        , "local_only": "Chỉ sử dụng MQTT cục bộ"}
       },
       "local_mqtt_path": {
         "title": "MQTT cục bộ (SBS50)",
@@ -112,6 +114,7 @@
     },
     "error": {
       "local_mqtt_unavailable": "Trước tiên, kết nối tích hợp MQTT của Home Assistant với broker.",
+      "local_mqtt_station_not_connected": "Đã gửi cài đặt; kiểm tra kết nối trong ứng dụng X-Sense.",
       "local_mqtt_invalid_host": "Nhập địa chỉ IPv4 của broker, không phải tên máy chủ hay URL.",
       "invalid_recording_media_path": "Sử dụng thư mục trong /media.",
       "local_mqtt_failed": "Không thể cấu hình MQTT cục bộ."
@@ -119,6 +122,7 @@
     "abort": {
       "local_mqtt_existing": "Cài đặt trạm vẫn giữ nguyên. Trong mục kết nối thiết bị, chọn chỉ dùng MQTT cục bộ cho các đầu báo được hỗ trợ.",
       "local_mqtt_unavailable": "Trước tiên, kết nối tích hợp MQTT của Home Assistant với broker.",
+      "local_mqtt_station_not_connected": "Đã gửi cài đặt; kiểm tra kết nối trong ứng dụng X-Sense.",
       "no_options": "Không có tùy chọn có thể định cấu hình nào cho tài khoản X-Sense này.",
       "local_mqtt_configured": "Đã gửi cài đặt; kiểm tra kết nối trong ứng dụng X-Sense."
     }
@@ -919,6 +923,20 @@
     }
   },
   "services": {
+    "start_fire_drill": {
+      "name": "Bắt đầu diễn tập cháy",
+      "description": "Yêu cầu diễn tập khói SBS50 qua XS01-M. Cần đám mây và có thể làm các đầu báo liên kết khác phát còi.",
+      "fields": {
+        "duration": {
+          "name": "Thời lượng theo giây",
+          "description": "Thời lượng theo giây: 30, 60, 90, 120, 180, 300."
+        }
+      }
+    },
+    "stop_fire_drill": {
+      "name": "Dừng diễn tập cháy",
+      "description": "Dừng diễn tập SBS50, không tắt báo động khói thực sự."
+    },
     "set_night_schedule": {
       "name": "Ch\u1ebf \u0111\u1ed9 ban \u0111\u00eam",
       "description": "Ch\u1ebf \u0111\u1ed9 ban \u0111\u00eam: Tr\u1ea1ng th\u00e1i b\u1eadt; Gi\u1edd b\u1eaft \u0111\u1ea7u (HH:MM ho\u1eb7c HHMM); Gi\u1edd k\u1ebft th\u00fac (HH:MM ho\u1eb7c HHMM); Ng\u00e0y trong tu\u1ea7n (1 = Ch\u1ee7 nh\u1eadt, 7 = Th\u1ee9 b\u1ea3y).",

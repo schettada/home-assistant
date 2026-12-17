@@ -62,11 +62,13 @@
           "recording_cache_mode": "Samo predvajanje na zahtevo posreduje medije HLS prek Home Assistanta brez shranjevanja celotnih posnetkov. Način hranjenja ohrani lokalne kopije glede na spodnje omejitve."
         },
         "menu_options": {
+          "backup": "Varnostna kopija",
           "recordings": "Posnetki",
           "local_mqtt": "Lokalni MQTT (SBS50)",
           "local_mqtt_device": "Povezava naprave"
         }
       },
+      "backup": {"title":"X-Sense: Varnostna kopija","description":"[Varnostna kopija](/xsense-backup): Izvoz in uvoz nastavitev.","data":{"backup_panel_enabled":"Prikaži ploščo varnostnih kopij"}},
       "confirm_recording_media_storage_path": {
         "description": "Mapa predpomnilnika snemanja se bo spremenila iz `{old_path}` v `{new_path}`. Obstoječi predpomnjeni videoposnetki in sličice se ne premaknejo samodejno. Če želite, da stari predpomnjeni posnetki ostanejo na voljo, najprej premaknite obstoječe mape `hls`, `videos` in `thumbs`."
       },
@@ -76,7 +78,7 @@
         "data": {
           "station": "Bazna postaja",
           "change_broker": "Spremeni shranjene nastavitve posrednika"
-        }
+        , "local_only": "Uporabi samo lokalni MQTT"}
       },
       "local_mqtt_path": {
         "title": "Lokalni MQTT (SBS50)",
@@ -112,6 +114,7 @@
     },
     "error": {
       "local_mqtt_unavailable": "Najprej povežite integracijo MQTT v Home Assistant s posrednikom.",
+      "local_mqtt_station_not_connected": "Nastavitve poslane; preverite povezavo v aplikaciji X-Sense.",
       "local_mqtt_invalid_host": "Vnesite naslov IPv4 posrednika, ne imena gostitelja ali URL-ja.",
       "invalid_recording_media_path": "Uporabite mapo pod /media.",
       "local_mqtt_failed": "Lokalnega MQTT ni bilo mogoče nastaviti."
@@ -119,6 +122,7 @@
     "abort": {
       "local_mqtt_existing": "Nastavitve postaje niso bile spremenjene. V povezavi naprave lahko za podprte detektorje izberete samo lokalni MQTT.",
       "local_mqtt_unavailable": "Najprej povežite integracijo MQTT v Home Assistant s posrednikom.",
+      "local_mqtt_station_not_connected": "Nastavitve poslane; preverite povezavo v aplikaciji X-Sense.",
       "no_options": "Za ta račun X-Sense ni nastavljivih možnosti.",
       "local_mqtt_configured": "Nastavitve poslane; preverite povezavo v aplikaciji X-Sense."
     }
@@ -919,6 +923,20 @@
     }
   },
   "services": {
+    "start_fire_drill": {
+      "name": "Zaženi požarno vajo",
+      "description": "Zahtevaj dimno vajo SBS50 prek XS01-M. Zahteva oblak in lahko sproži druge povezane detektorje.",
+      "fields": {
+        "duration": {
+          "name": "Trajanje v sekundah",
+          "description": "Trajanje v sekundah: 30, 60, 90, 120, 180, 300."
+        }
+      }
+    },
+    "stop_fire_drill": {
+      "name": "Ustavi požarno vajo",
+      "description": "Ustavi vajo SBS50, ne utišaj pravega dimnega alarma."
+    },
     "set_night_schedule": {
       "name": "No\u010dni na\u010din",
       "description": "No\u010dni na\u010din: Stanje omogo\u010denosti; Za\u010detni \u010das (HH:MM ali HHMM); Kon\u010dni \u010das (HH:MM ali HHMM); Dnevi v tednu (1 = nedelja, 7 = sobota).",

@@ -403,7 +403,7 @@ entities = {
         "type": EntityType.COMBI,
         "actions": [
             SBS50SecondGenTestAction(),
-            SBS50SecondGenAlarmMuteAction(),
+            SBS50SecondGenAlarmMuteAction("appSc07mrMute"),
             FireDrillAction(),
         ],
     },
@@ -755,7 +755,7 @@ entities = {
         "type": EntityType.COMBI,
         "actions": [
             SBS50SecondGenTestAction(),
-            SBS50SecondGenAlarmMuteAction(),
+            SBS50SecondGenAlarmMuteAction("appSc07mrMute"),
             FireDrillAction(),
         ],
     },
@@ -807,7 +807,7 @@ entities = {
         "type": EntityType.COMBI,
         "actions": [
             SBS50SecondGenTestAction(),
-            SBS50SecondGenAlarmMuteAction(),
+            SBS50SecondGenAlarmMuteAction("appSc07mrMute"),
             FireDrillAction(),
         ],
     },

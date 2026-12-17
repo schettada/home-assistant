@@ -49,6 +49,7 @@ def setup_dynamic_entities(
     entity_factory: Callable[[Callable[..., bool], Mapping[str, Entity]], list[Any]],
     *,
     include_local_only: bool = False,
+    native_domain: str | None = None,
 ) -> None:
     """Add current entities and any new entities discovered on later refreshes."""
     added_unique_ids: set[str] = set()
@@ -128,7 +129,14 @@ def setup_dynamic_entities(
                         stable_id = resolve_id(item, register=False)
                         if stable_id in registered:
                             return False
-                    if not (eligible(item) if context is _NO_CAPABILITY_CONTEXT else eligible(item, context)):
+                    from .native_mqtt import binding
+                    local_match = native_domain is not None and getattr(item, "local_mqtt_only", False) and binding(
+                        getattr(coordinator, "hass", None), item, native_domain, key,
+                    ) is not None
+                    if (native_domain not in (None, "binary_sensor")
+                        and getattr(item, "local_mqtt_only", False) and not local_match):
+                        return False
+                    if not local_match and not (eligible(item) if context is _NO_CAPABILITY_CONTEXT else eligible(item, context)):
                         return False
                 if stable_id is _UNREGISTERED_DEVICE_ID:
                     stable_id = resolve_id(item, register=True)
@@ -209,6 +217,14 @@ def setup_dynamic_entities(
 
     if hasattr(entry, "async_on_unload") and hasattr(coordinator, "async_add_listener"):
         entry.async_on_unload(coordinator.async_add_listener(_async_add_new_entities))
+        if native_domain is not None and any(
+            getattr(device, "local_mqtt_only", False)
+            for device in coordinator_devices(coordinator).values()
+        ):
+            from .native_mqtt import index
+            native = index(getattr(coordinator, "hass", None))
+            if native is not None:
+                entry.async_on_unload(native.listen_registry(_async_add_new_entities))
 
 
 def _device_info_str(value: object) -> str | None:

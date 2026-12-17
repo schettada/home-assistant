@@ -62,11 +62,13 @@
           "recording_cache_mode": "재생 전용 모드는 전체 클립을 보관하지 않고 필요할 때 HLS 미디어를 Home Assistant를 통해 프록시합니다. 보관 모드는 아래 제한에 따라 로컬 사본을 유지합니다."
         },
         "menu_options": {
+          "backup": "백업",
           "recordings": "녹화",
           "local_mqtt": "로컬 MQTT (SBS50)",
           "local_mqtt_device": "기기 연결 방식"
         }
       },
+      "backup": {"title":"X-Sense: 백업","description":"[백업](/xsense-backup): 설정 내보내기 및 가져오기.","data":{"backup_panel_enabled":"백업 패널 표시"}},
       "confirm_recording_media_storage_path": {
         "description": "녹화 캐시 폴더가 `{old_path}`에서 `{new_path}`로 변경됩니다. 기존에 캐시된 비디오와 썸네일은 자동으로 이동되지 않습니다. 오래되고 캐시된 녹화물을 계속 사용하려면 기존 `hls`, `videos` 및 `thumbs` 폴더를 먼저 이동하세요."
       },
@@ -76,7 +78,7 @@
         "data": {
           "station": "베이스 스테이션",
           "change_broker": "저장된 브로커 설정 변경"
-        }
+        , "local_only": "로컬 MQTT만 사용"}
       },
       "local_mqtt_path": {
         "title": "로컬 MQTT (SBS50)",
@@ -112,6 +114,7 @@
     },
     "error": {
       "local_mqtt_unavailable": "먼저 Home Assistant의 MQTT 통합을 브로커에 연결하세요.",
+      "local_mqtt_station_not_connected": "설정을 전송했습니다. X-Sense 앱에서 연결을 확인하세요.",
       "local_mqtt_invalid_host": "호스트 이름이나 URL이 아닌 브로커의 IPv4 주소를 입력하세요.",
       "invalid_recording_media_path": "/media 아래의 폴더를 사용하세요.",
       "local_mqtt_failed": "로컬 MQTT를 설정할 수 없습니다."
@@ -119,6 +122,7 @@
     "abort": {
       "local_mqtt_existing": "스테이션 설정은 변경되지 않았습니다. 지원되는 감지기의 기기 연결 설정에서 로컬 MQTT 전용을 선택할 수 있습니다.",
       "local_mqtt_unavailable": "먼저 Home Assistant의 MQTT 통합을 브로커에 연결하세요.",
+      "local_mqtt_station_not_connected": "설정을 전송했습니다. X-Sense 앱에서 연결을 확인하세요.",
       "no_options": "이 X-Sense 계정에 대해 구성 가능한 옵션이 없습니다.",
       "local_mqtt_configured": "설정을 전송했습니다. X-Sense 앱에서 연결을 확인하세요."
     }
@@ -919,6 +923,20 @@
     }
   },
   "services": {
+    "start_fire_drill": {
+      "name": "화재 훈련 시작",
+      "description": "XS01-M을 통해 SBS50 연기 훈련을 요청합니다. 클라우드가 필요하며 다른 연결된 감지기도 울릴 수 있습니다.",
+      "fields": {
+        "duration": {
+          "name": "지속 시간(초)",
+          "description": "지속 시간(초): 30, 60, 90, 120, 180, 300."
+        }
+      }
+    },
+    "stop_fire_drill": {
+      "name": "화재 훈련 중지",
+      "description": "SBS50 훈련을 중지합니다. 실제 연기 경보를 끄는 기능이 아닙니다."
+    },
     "set_night_schedule": {
       "name": "\uc57c\uac04 \ubaa8\ub4dc",
       "description": "\uc57c\uac04 \ubaa8\ub4dc: \ud65c\uc131\ud654 \uc0c1\ud0dc; \uc2dc\uc791 \uc2dc\uac04 (HH:MM \ub610\ub294 HHMM); \uc885\ub8cc \uc2dc\uac04 (HH:MM \ub610\ub294 HHMM); \uc694\uc77c (1 = \uc77c\uc694\uc77c, 7 = \ud1a0\uc694\uc77c).",

@@ -62,11 +62,13 @@
           "recording_cache_mode": "কেৱল প্লেবেকে সম্পূৰ্ণ ক্লিপ সংৰক্ষণ নকৰাকৈ প্ৰয়োজন অনুসৰি Home Assistant-ৰ মাজেৰে HLS media প্ৰক্সি কৰে। retained mode-এ তলৰ সীমা অনুসৰি স্থানীয় কপি ৰাখে।"
         },
         "menu_options": {
+          "backup": "বেকআপ",
           "recordings": "ৰেকৰ্ডিং",
           "local_mqtt": "স্থানীয় MQTT (SBS50)",
           "local_mqtt_device": "ডিভাইচৰ সংযোগ"
         }
       },
+      "backup": {"title":"X-Sense: বেকআপ","description":"[বেকআপ](/xsense-backup): ছেটিংছ ৰপ্তানি আৰু আমদানি কৰক।","data":{"backup_panel_enabled":"বেকআপ পেনেল দেখুৱাওক"}},
       "confirm_recording_media_storage_path": {
         "description": "ৰেকৰ্ডিং কেশ্ব ফোল্ডাৰ `{old_path}` ৰ পৰা `{new_path}` লৈ সলনি হ'ব। বৰ্তমানৰ কেচ কৰা ভিডিঅ' আৰু থাম্বনেইলসমূহ স্বয়ংক্ৰিয়ভাৱে স্থানান্তৰ কৰা নহয়। বৰ্ত্তমানৰ `hls`, `videos` আৰু `thumbs` ফোল্ডাৰসমূহ প্ৰথমে স্থানান্তৰ কৰক যদি আপুনি পুৰণি কেশ্ব কৰা ৰেকৰ্ডিংসমূহ উপলব্ধ থাকিব বিচাৰে।"
       },
@@ -76,7 +78,7 @@
         "data": {
           "station": "বেচ ষ্টেচন",
           "change_broker": "সংৰক্ষিত ব্ৰ’কাৰ ছেটিংছ সলনি কৰক"
-        }
+        , "local_only": "কেৱল স্থানীয় MQTT ব্যৱহাৰ কৰক"}
       },
       "local_mqtt_path": {
         "title": "স্থানীয় MQTT (SBS50)",
@@ -112,6 +114,7 @@
     },
     "error": {
       "local_mqtt_unavailable": "প্ৰথমে Home Assistantৰ MQTT সংযোগ ব্ৰ’কাৰৰ সৈতে স্থাপন কৰক।",
+      "local_mqtt_station_not_connected": "ছেটিংছ পঠোৱা হৈছে; X-Sense এপত সংযোগ পৰীক্ষা কৰক।",
       "local_mqtt_invalid_host": "হ’ষ্টনেম বা URLৰ সলনি ব্ৰ’কাৰৰ IPv4 ঠিকনা দিয়ক।",
       "invalid_recording_media_path": "/media ৰ অন্তৰ্গত এটা ফোল্ডাৰ ব্যৱহাৰ কৰক।",
       "local_mqtt_failed": "স্থানীয় MQTT ছেট কৰিব পৰা নগ’ল।"
@@ -119,6 +122,7 @@
     "abort": {
       "local_mqtt_existing": "ষ্টেচনৰ ছেটিংছ সলনি কৰা হোৱা নাই। সমৰ্থিত ডিটেক্টৰৰ বাবে ডিভাইচ সংযোগত কেৱল স্থানীয় MQTT বাছক।",
       "local_mqtt_unavailable": "প্ৰথমে Home Assistantৰ MQTT সংযোগ ব্ৰ’কাৰৰ সৈতে স্থাপন কৰক।",
+      "local_mqtt_station_not_connected": "ছেটিংছ পঠোৱা হৈছে; X-Sense এপত সংযোগ পৰীক্ষা কৰক।",
       "no_options": "এই X-Sense একাউণ্টৰ বাবে কোনো বিন্যাসযোগ্য বিকল্প নাই ।",
       "local_mqtt_configured": "ছেটিংছ পঠোৱা হৈছে; X-Sense এপত সংযোগ পৰীক্ষা কৰক।"
     }
@@ -919,6 +923,20 @@
     }
   },
   "services": {
+    "start_fire_drill": {
+      "name": "অগ্নিকাণ্ডৰ অনুশীলন আৰম্ভ কৰক",
+      "description": "XS01-M-ৰ জৰিয়তে SBS50 ধোঁৱাৰ অনুশীলনৰ অনুৰোধ কৰক। cloud প্ৰয়োজন আৰু অন্য সংযুক্ত detector-ও বাজিব পাৰে।",
+      "fields": {
+        "duration": {
+          "name": "সময় ছেকেণ্ডত",
+          "description": "সময় ছেকেণ্ডত: 30, 60, 90, 120, 180, 300."
+        }
+      }
+    },
+    "stop_fire_drill": {
+      "name": "অগ্নিকাণ্ডৰ অনুশীলন বন্ধ কৰক",
+      "description": "SBS50 অনুশীলন বন্ধ কৰে, প্ৰকৃত ধোঁৱাৰ alarm নীৰৱ নকৰে।"
+    },
     "set_night_schedule": {
       "name": "\u09f0\u09be\u09a4\u09bf\u09f0 \u09ae\u09cb\u09a1",
       "description": "\u09f0\u09be\u09a4\u09bf\u09f0 \u09ae\u09cb\u09a1: \u09b8\u0995\u09cd\u09f0\u09bf\u09af\u09bc \u0985\u09f1\u09b8\u09cd\u09a5\u09be; \u0986\u09f0\u09ae\u09cd\u09ad\u09a3\u09bf\u09f0 \u09b8\u09ae\u09af\u09bc (HH:MM \u09ac\u09be HHMM); \u09b8\u09ae\u09be\u09aa\u09cd\u09a4\u09bf\u09f0 \u09b8\u09ae\u09af\u09bc (HH:MM \u09ac\u09be HHMM); \u09b8\u09aa\u09cd\u09a4\u09be\u09b9\u09f0 \u09a6\u09bf\u09a8 (1 = \u09a6\u09c7\u0993\u09ac\u09be\u09f0, 7 = \u09b6\u09a8\u09bf\u09ac\u09be\u09f0).",

@@ -62,11 +62,13 @@
           "recording_cache_mode": "Tikai atskaņošana pēc pieprasījuma pārsūta HLS multividi caur Home Assistant, nesaglabājot pilnus klipus. Saglabāšanas režīms glabā vietējās kopijas atbilstoši zemāk norādītajiem ierobežojumiem."
         },
         "menu_options": {
+          "backup": "Rezerves kopija",
           "recordings": "Ieraksti",
           "local_mqtt": "Lokālais MQTT (SBS50)",
           "local_mqtt_device": "Ierīces savienojums"
         }
       },
+      "backup": {"title":"X-Sense: Rezerves kopija","description":"[Rezerves kopija](/xsense-backup): Eksportēt un importēt iestatījumus.","data":{"backup_panel_enabled":"Rādīt rezerves kopiju paneli"}},
       "confirm_recording_media_storage_path": {
         "description": "Ierakstu kešatmiņas mape tiks mainīta no `{old_path}` uz `{new_path}`. Esošie kešatmiņā saglabātie videoklipi un sīktēli netiek automātiski pārvietoti. Ja vēlaties, lai vecie kešatmiņā saglabātie ieraksti būtu pieejami, vispirms pārvietojiet esošās mapes `hls`, `videos` un `thumbs`."
       },
@@ -76,7 +78,7 @@
         "data": {
           "station": "Bāzes stacija",
           "change_broker": "Mainīt saglabātos brokera iestatījumus"
-        }
+        , "local_only": "Izmantot tikai lokālo MQTT"}
       },
       "local_mqtt_path": {
         "title": "Lokālais MQTT (SBS50)",
@@ -112,6 +114,7 @@
     },
     "error": {
       "local_mqtt_unavailable": "Vispirms savienojiet Home Assistant MQTT integrāciju ar brokeri.",
+      "local_mqtt_station_not_connected": "Iestatījumi nosūtīti; pārbaudiet savienojumu X-Sense lietotnē.",
       "local_mqtt_invalid_host": "Ievadiet brokera IPv4 adresi, nevis resursdatora nosaukumu vai URL.",
       "invalid_recording_media_path": "Izmantojiet mapi sadaļā /media.",
       "local_mqtt_failed": "Neizdevās iestatīt lokālo MQTT."
@@ -119,6 +122,7 @@
     "abort": {
       "local_mqtt_existing": "Stacijas iestatījumi nav mainīti. Ierīces savienojuma iestatījumos atbalstītajiem detektoriem var izvēlēties tikai lokālo MQTT.",
       "local_mqtt_unavailable": "Vispirms savienojiet Home Assistant MQTT integrāciju ar brokeri.",
+      "local_mqtt_station_not_connected": "Iestatījumi nosūtīti; pārbaudiet savienojumu X-Sense lietotnē.",
       "no_options": "Šim X-Sense kontam nav konfigurējamu opciju.",
       "local_mqtt_configured": "Iestatījumi nosūtīti; pārbaudiet savienojumu X-Sense lietotnē."
     }
@@ -919,6 +923,20 @@
     }
   },
   "services": {
+    "start_fire_drill": {
+      "name": "Sākt ugunsgrēka mācības",
+      "description": "Pieprasīt SBS50 dūmu mācības ar XS01-M. Nepieciešams mākonis; var ieslēgties citi savienotie detektori.",
+      "fields": {
+        "duration": {
+          "name": "Ilgums sekundēs",
+          "description": "Ilgums sekundēs: 30, 60, 90, 120, 180, 300."
+        }
+      }
+    },
+    "stop_fire_drill": {
+      "name": "Apturēt ugunsgrēka mācības",
+      "description": "Apturēt SBS50 mācības, nevis apklusināt īstu dūmu trauksmi."
+    },
     "set_night_schedule": {
       "name": "Nakts re\u017e\u012bms",
       "description": "Nakts re\u017e\u012bms: Iesp\u0113jo\u0161anas st\u0101voklis; S\u0101kuma laiks (HH:MM vai HHMM); Beigu laiks (HH:MM vai HHMM); Ned\u0113\u013cas dienas (1 = sv\u0113tdiena, 7 = sestdiena).",
